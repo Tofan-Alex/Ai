@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "name": "Forest Fire",
+  "states": ["EMPTY", "TREE", "FIRE"],
+  "neighborhood": {
+    "type": "moore",
+    "radius": 1
+  },
+  "boundary": {
+    "type": "fixed",
+    "outside_state": "EMPTY"
+  },
+  "rules": [
+    {
+      "when": {
+        "state": "FIRE"
+      },
+      "then": "EMPTY"
+    },
+    {
+      "when": {
+        "state": "TREE",
+        "neighbors": {
+          "state": "FIRE",
+          "min": 1
+        }
+      },
+      "then": "FIRE"
+    }
+  ],
+  "default": "keep"
+}

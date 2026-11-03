@@ -1,0 +1,7 @@
+[
+  ["EMPTY", "EMPTY", "EMPTY", "EMPTY", "EMPTY"],
+  ["EMPTY", "TREE", "TREE", "TREE", "EMPTY"],
+  ["EMPTY", "TREE", "FIRE", "TREE", "EMPTY"],
+  ["EMPTY", "TREE", "TREE", "TREE", "EMPTY"],
+  ["EMPTY", "EMPTY", "EMPTY", "EMPTY", "EMPTY"]
+]

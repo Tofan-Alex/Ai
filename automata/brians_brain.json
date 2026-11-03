@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "name": "Brian's Brain",
+  "states": ["OFF", "FIRING", "DYING"],
+  "neighborhood": {
+    "type": "moore",
+    "radius": 1
+  },
+  "boundary": {
+    "type": "fixed",
+    "outside_state": "OFF"
+  },
+  "rules": [
+    {
+      "when": {
+        "state": "FIRING"
+      },
+      "then": "DYING"
+    },
+    {
+      "when": {
+        "state": "DYING"
+      },
+      "then": "OFF"
+    },
+    {
+      "when": {
+        "state": "OFF",
+        "neighbors": {
+          "state": "FIRING",
+          "count": 2
+        }
+      },
+      "then": "FIRING"
+    }
+  ],
+  "default": "OFF"
+}

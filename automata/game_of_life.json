@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "name": "Game of Life",
+  "states": ["DEAD", "ALIVE"],
+  "neighborhood": {
+    "type": "moore",
+    "radius": 1
+  },
+  "boundary": {
+    "type": "fixed",
+    "outside_state": "DEAD"
+  },
+  "rules": [
+    {
+      "when": {
+        "state": "ALIVE",
+        "neighbors": {
+          "state": "ALIVE",
+          "count_in": [2, 3]
+        }
+      },
+      "then": "ALIVE"
+    },
+    {
+      "when": {
+        "state": "DEAD",
+        "neighbors": {
+          "state": "ALIVE",
+          "count": 3
+        }
+      },
+      "then": "ALIVE"
+    }
+  ],
+  "default": "DEAD"
+}

@@ -1,0 +1,1 @@
+"""Pachet rezervat testelor CelLab."""
