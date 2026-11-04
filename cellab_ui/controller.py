@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import atexit
 import random
 import time
 from collections import Counter
@@ -199,31 +200,218 @@ class Experiment:
         self.replace(BinaryCodec(self.definition).decode(self.initial), self.source)
 
 
+class ProjectExperiment(Experiment):
+    """Controlul unei rulări persistente; reluarea este întotdeauna în pauză."""
+
+    def __init__(self, manager, project_id):
+        from .durable_history import DurableHistory
+        from cellab.history import _read_json
+        self.manager = manager
+        self.metadata = manager.get_project(project_id)
+        self.project_id = project_id
+        self.slug = self.metadata.automaton_slug
+        self.directory = manager.project_path(project_id)
+        run_path = manager.run_path(project_id, self.metadata.active_run)
+        history = DurableHistory.open(run_path)
+        try:
+            self.simulator = Simulator.from_history(history)
+            run = _read_json(run_path / "run.json")
+            cursor = run.get("saved_cursor", 0)
+            speed = run.get("speed", 2.0)
+            if (run.get("id") != self.metadata.active_run or type(cursor) is not int or cursor < 0 or
+                    type(speed) not in (int, float) or not .5 <= speed <= 6):
+                raise ValueError("Metadatele rulării sunt invalide.")
+            self.definition = history.automaton
+            self.initial = history.get_binary_state(0)
+            self.cursor = min(cursor, self.latest)
+            self.speed = float(speed)
+            self.source = run.get("source_description", self.metadata.source_description)
+            self.running = False
+            self.next_due = 0.0
+            self.revision = 0
+            self.cleanup_warning = None
+            self._save()
+        except Exception:
+            history.close()
+            raise
+
+    def _save(self):
+        from .project_manager import timestamp
+        # Recitește pentru a nu suprascrie ciorna, preferințele sau numele noi.
+        current = self.manager.get_project(self.project_id)
+        current.active_run = self.metadata.active_run
+        current.height, current.width = self.initial.height, self.initial.width
+        current.speed = self.speed
+        current.saved_cursor = self.cursor
+        current.latest = self.latest
+        current.source_description = self.source
+        current.status = "running" if self.running else "paused"
+        current.last_accessed_at = timestamp()
+        self.manager.save_run_file(self.history.directory, current)
+        self.manager.save(current)
+        self.metadata = current
+
+    def pause(self):
+        super().pause()
+        self._save()
+
+    def start(self, now=None):
+        super().start(now)
+        self._save()
+
+    def set_speed(self, speed, now=None):
+        super().set_speed(speed, now)
+        self._save()
+
+    def seek(self, generation):
+        super().seek(generation)
+        self._save()
+
+    def _advance(self):
+        try:
+            changed = super()._advance()
+        except OSError:
+            # Un pas cu jurnal nepublicat nu este confirmat. Nu goli bufferul
+            # eșuat pe disc; reconstruiește numai din datele deja confirmate.
+            restored = type(self)(self.manager, self.project_id)
+            self.__dict__.update(restored.__dict__)
+            raise
+        self._save()
+        return changed
+
+    def replace(self, grid, source):
+        from .durable_history import DurableHistory
+        state = checked_state(self.definition, grid)
+        self.pause()
+        run_id = uuid4().hex
+        history = DurableHistory(self.manager.run_path(self.project_id, run_id), self.definition, buffer_size=32)
+        try:
+            replacement = Simulator(self.definition, state, history)
+            history.flush()
+        except Exception:
+            history.close()
+            raise
+        self.history.close()
+        self.simulator = replacement
+        self.initial = state
+        self.source = source
+        self.cursor = 0
+        self.running = False
+        self.revision += 1
+        self.metadata.active_run = run_id
+        try:
+            self._save()
+        except OSError:
+            history.close()
+            restored = type(self)(self.manager, self.project_id)
+            self.__dict__.update(restored.__dict__)
+            raise
+        self.cleanup_warning = None
+        try:
+            self.manager.discard_obsolete_histories(self.project_id)
+        except (OSError, ValueError) as error:
+            # Configurația nouă este deja confirmată. O eroare de curățare nu
+            # trebuie să anuleze sau să raporteze drept eșuată aplicarea ei.
+            self.cleanup_warning = f"Istoricul curent s-a salvat, dar istoricul înlocuit nu a putut fi eliminat: {error}"
+
+    def save_settings(self, settings):
+        metadata = self.manager.get_project(self.project_id)
+        metadata.settings = dict(settings)
+        self.manager.save(metadata)
+        self.metadata = metadata
+
+    def save_editor(self, draft):
+        checked_state(self.definition, draft["grid"])
+        metadata = self.manager.get_project(self.project_id)
+        metadata.editor_draft = json.loads(json.dumps(draft))
+        self.manager.save(metadata)
+        self.metadata = metadata
+
+
 class LabSession:
-    """Instanță per session_state; nu este stocată într-un cache global."""
+    """Un singur utilizator local; proiectele supraviețuiesc sesiunii UI."""
 
     def __init__(self, directory=None):
-        self.directory = Path(directory) if directory else ROOT / "experiments" / "ui" / uuid4().hex
+        from .project_manager import ProjectManager
+        self.manager = ProjectManager(directory)
+        self.directory = self.manager.root
         self.experiments = {}
-        self.active_slug = "game_of_life"
+        self.active_id = None
+        self.startup_errors = []
+        atexit.register(self.close)
+
+    def restore(self):
+        project_id = self.manager.get_active_project_id()
+        projects = self.manager.list_projects()
+        candidates = ([project_id] if project_id else []) + [item.id for item in projects if item.id != project_id]
+        for candidate in candidates:
+            try:
+                return self.switch_project(candidate)
+            except (OSError, ValueError, RuntimeError) as error:
+                self.startup_errors.append(f"Proiectul {candidate}: {error}")
+        if not candidates:
+            if self.manager.errors:
+                raise ValueError("Proiectele existente nu pot fi citite. " + "; ".join(self.manager.errors))
+            return self.create_and_select("Primul proiect Game of Life", "game_of_life",
+                                          example_grid("game_of_life", 20, 20), "Exemplu centrat · 20 × 20")
+        raise ValueError("Niciun proiect nu a putut fi deschis. " + "; ".join(self.startup_errors))
+
+    def switch_project(self, project_id):
+        if project_id == self.active_id:
+            return self.active
+        self.manager.get_project(project_id)
+        if self.active_id is not None:
+            self.active.pause()
+        if project_id not in self.experiments or self.experiments[project_id].history.closed:
+            self.experiments[project_id] = ProjectExperiment(self.manager, project_id)
+        self.active_id = project_id
+        self.manager.set_active_project_id(project_id)
+        return self.active
 
     def select(self, slug):
+        """Scurtătură API compatibilă: selectează primul proiect al tipului dat."""
         if slug not in AUTOMATA:
             raise ValueError("Automat necunoscut.")
-        if slug != self.active_slug and self.active_slug in self.experiments:
-            self.experiments[self.active_slug].pause()
-        if slug not in self.experiments:
-            self.experiments[slug] = Experiment(
-                slug, example_grid(slug, 20, 20), self.directory / slug,
-                source="Exemplu centrat · 20 × 20",
-            )
-        self.active_slug = slug
-        return self.experiments[slug]
+        for item in self.manager.list_projects():
+            if item.automaton_slug == slug:
+                return self.switch_project(item.id)
+        return self.create_and_select(AUTOMATA[slug], slug, example_grid(slug, 20, 20), "Exemplu centrat · 20 × 20")
+
+    def create_and_select(self, name, slug, grid, source="Exemplu inclus", speed=2.0):
+        metadata = self.manager.create_project(name, slug, grid, source, speed)
+        return self.switch_project(metadata.id)
+
+    def rename_current(self, name):
+        self.active.metadata = self.manager.rename_project(self.active_id, name)
+
+    def delete_current_project(self):
+        project_id = self.active_id
+        self.active.pause()
+        self.active.history.close()
+        target = self.manager.delete_project(project_id)
+        self.experiments.pop(project_id, None)
+        self.active_id = None
+        self.restore()
+        return target
+
+    @property
+    def active_slug(self):
+        return self.active.slug
 
     @property
     def active(self):
-        return self.experiments[self.active_slug]
+        if self.active_id is None:
+            return self.restore()
+        return self.experiments[self.active_id]
 
     def close(self):
-        for experiment in self.experiments.values():
-            experiment.history.close()
+        try:
+            for experiment in self.experiments.values():
+                if not experiment.history.closed:
+                    try:
+                        if experiment.running:
+                            experiment.pause()
+                    finally:
+                        experiment.history.close()
+        finally:
+            atexit.unregister(self.close)

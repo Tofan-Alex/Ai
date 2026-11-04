@@ -4,7 +4,7 @@ from html import escape
 
 import streamlit as st
 
-from cellab_ui.controller import AUTOMATA, MAX_SIDE, ROOT, LabSession, example_grid, random_grid
+from cellab_ui.controller import AUTOMATA, MAX_SIDE, ROOT, LabSession, definition_for, example_grid, random_grid
 from cellab_ui.presentation import label, legend_html, matrix_html, rule_descriptions, stats_html
 from cellab_ui.editor import render_editor
 
@@ -50,20 +50,124 @@ def change_history(key):
         action(lab.active.seek, generation)
 
 
+def dismiss_new_project():
+    st.session_state.new_project_open = False
+
+
+@st.dialog("Proiect nou", width="large", on_dismiss=dismiss_new_project)
+def new_project_dialog():
+    name = st.text_input("Numele proiectului", value="Experiment nou", max_chars=120)
+    new_slug = st.selectbox("Tipul automatului", list(AUTOMATA), format_func=AUTOMATA.get)
+    source = st.radio("Configurație de pornire", ["Exemplu inclus", "Aleatoare", "Editor vizual"], horizontal=True)
+    height = width = 20
+    seed, density, fire = 42, .65 if new_slug == "forest_fire" else .25, .02
+    original = False
+    if source == "Editor vizual":
+        grid = render_editor(new_slug, definition_for(new_slug), scope=f"new_{new_slug}")
+        height, width = len(grid), len(grid[0])
+    else:
+        cols = st.columns(2)
+        height = cols[0].number_input("Linii", 1, MAX_SIDE, 20, key="new_rows")
+        width = cols[1].number_input("Coloane", 1, MAX_SIDE, 20, key="new_columns")
+        if source == "Aleatoare":
+            seed = st.number_input("Seed", 0, 2**31 - 1, 42, key="new_seed")
+            density = st.slider("Copaci (%)" if new_slug == "forest_fire" else "Celule active (%)",
+                                0, 100, 65 if new_slug == "forest_fire" else 25) / 100
+            if new_slug == "forest_fire":
+                fire = st.slider("Foc inițial (%)", 0, 100, 2) / 100
+    if st.button("Creează proiectul", type="primary"):
+        try:
+            if source == "Exemplu inclus":
+                grid = example_grid(new_slug, int(height), int(width))
+            elif source == "Aleatoare":
+                grid = random_grid(new_slug, int(height), int(width), int(seed), density, fire)
+            experiment = lab.create_and_select(name, new_slug, grid, source)
+            experiment.save_settings({"source": source, "rows": height, "columns": width,
+                                      "seed": seed, "density": round(density * 100), "fire": round(fire * 100),
+                                      "original": original})
+            if source == "Editor vizual":
+                experiment.save_editor(st.session_state[f"new_{new_slug}_matrix_draft"])
+            st.session_state.pending_project = experiment.project_id
+            st.session_state.new_project_open = False
+        except (OSError, ValueError, RuntimeError) as error:
+            st.error(f"Proiectul nu a putut fi creat: {error}")
+        else:
+            st.rerun()
+    if st.button("Anulează"):
+        dismiss_new_project()
+        st.rerun()
+
+
 st.markdown(
     '<div class="brand"><div class="brand-mark">' + '<i></i>' * 9 + '</div><h1>CelLab</h1></div>',
     unsafe_allow_html=True,
 )
 
-slug = st.radio("Alege automatul", list(AUTOMATA), format_func=AUTOMATA.get, horizontal=True, key="automaton")
 try:
-    experiment = lab.select(slug)
-except (OSError, ValueError) as error:
-    st.error(f"Automatul nu poate fi încărcat: {error}")
+    experiment = lab.active
+except (OSError, ValueError, RuntimeError) as error:
+    st.error(f"Proiectul nu poate fi încărcat: {error}")
+    if st.button("Creează un proiect nou"):
+        st.session_state.new_project_open = True
+    if st.session_state.get("new_project_open", False):
+        new_project_dialog()
     st.stop()
 
+with st.sidebar:
+    st.markdown("### Proiecte")
+    projects = lab.manager.list_projects()
+    for message in lab.startup_errors:
+        st.warning(message)
+    for message in lab.manager.errors:
+        st.warning(message)
+    project_labels = {item.id: f"{item.name} · {AUTOMATA[item.automaton_slug]}" for item in projects}
+    if "pending_project" in st.session_state:
+        st.session_state.project_selector = st.session_state.pop("pending_project")
+    if st.session_state.get("project_selector") not in project_labels:
+        st.session_state.project_selector = lab.active_id
+    selected = st.selectbox("Proiect activ", list(project_labels), format_func=project_labels.get, key="project_selector")
+    if selected != lab.active_id:
+        try:
+            experiment = lab.switch_project(selected)
+        except (OSError, ValueError, RuntimeError) as error:
+            st.error(f"Proiectul nu poate fi deschis: {error}")
+            st.stop()
+    if st.button("Proiect nou", icon=":material/add:", use_container_width=True):
+        action(lab.active.pause)
+        st.session_state.new_project_open = True
+    if st.session_state.get("new_project_open", False):
+        new_project_dialog()
+    with st.expander("Administrare proiect"):
+        with st.form(f"rename_{lab.active_id}"):
+            name = st.text_input("Nume", value=experiment.metadata.name, max_chars=120)
+            rename = st.form_submit_button("Redenumește")
+        if rename:
+            try:
+                lab.rename_current(name)
+                st.rerun()
+            except (OSError, ValueError) as error:
+                st.error(str(error))
+        confirm = st.checkbox("Confirm ștergerea proiectului", key=f"delete_confirm_{lab.active_id}")
+        if st.button("Șterge proiectul", disabled=not confirm):
+            try:
+                target = lab.delete_current_project()
+                st.session_state.pending_project = lab.active_id
+                st.session_state.project_notice = f"Proiectul a fost mutat în {target}. Poate fi recuperat din acest director."
+                st.rerun()
+            except (OSError, ValueError, RuntimeError) as error:
+                st.error(str(error))
+
+experiment = lab.active
+slug = experiment.slug
+scope = experiment.project_id
+st.subheader(experiment.metadata.name)
+if notice := st.session_state.pop("project_notice", None):
+    st.info(notice)
+if experiment.cleanup_warning:
+    st.warning(experiment.cleanup_warning)
+
 # Rehidratează explicit cheile: Streamlit elimină widgeturile automatelor ascunse.
-prefix = f"{slug}_{experiment.revision}"
+prefix = f"{scope}_{experiment.metadata.active_run}_{experiment.revision}"
 speed_key = f"{prefix}_speed"
 if speed_key not in st.session_state:
     st.session_state[speed_key] = experiment.speed
@@ -71,32 +175,42 @@ if speed_key not in st.session_state:
 with st.sidebar:
     st.markdown("### Configurație inițială")
     st.caption("Pregătește matricea, apoi aplică noua configurație.")
-    source_key = f"{slug}_source"
+    settings = experiment.metadata.settings
+    # Preferințele formularului sunt rehidratate și după refresh/schimbare proiect.
+    for suffix, default in (("source", "Exemplu inclus"), ("original", False), ("rows", 20),
+                            ("columns", 20), ("seed", 42), ("density", 65 if slug == "forest_fire" else 25), ("fire", 2)):
+        st.session_state.setdefault(f"{scope}_{suffix}", settings.get(suffix, default))
+    source_key = f"{scope}_source"
     if st.session_state.get(source_key) == "Fișier JSON":
         st.session_state[source_key] = "Editor vizual"
     source = st.radio("Sursă", ["Exemplu inclus", "Aleatoare", "Editor vizual"], key=source_key)
     if source == "Editor vizual":
-        manual_grid = render_editor(slug, experiment.definition)
+        manual_grid = render_editor(slug, experiment.definition, scope=scope,
+                                    saved_draft=experiment.metadata.editor_draft, on_save=experiment.save_editor)
         submitted = st.button("Aplică configurația", type="primary", use_container_width=True)
     else:
-        with st.form(f"{slug}_configuration"):
+        with st.container():
             original = False
             height = width = 20
             density = .65 if slug == "forest_fire" else .25
             fire_density = .02
             seed = 42
             if source == "Exemplu inclus":
-                original = st.checkbox("Folosește dimensiunea originală (5 × 5)", key=f"{slug}_original")
+                original = st.checkbox("Folosește dimensiunea originală (5 × 5)", key=f"{scope}_original")
             dimensions = st.columns(2)
-            height = dimensions[0].number_input("Linii", 1, MAX_SIDE, 20, key=f"{slug}_rows")
-            width = dimensions[1].number_input("Coloane", 1, MAX_SIDE, 20, key=f"{slug}_columns")
+            height = dimensions[0].number_input("Linii", 1, MAX_SIDE, key=f"{scope}_rows")
+            width = dimensions[1].number_input("Coloane", 1, MAX_SIDE, key=f"{scope}_columns")
             if source == "Aleatoare":
-                seed = st.number_input("Seed", 0, 2**31 - 1, 42, key=f"{slug}_seed", help="Același seed și aceleași proporții reproduc matricea.")
+                seed = st.number_input("Seed", 0, 2**31 - 1, key=f"{scope}_seed", help="Același seed și aceleași proporții reproduc matricea.")
                 density_label = "Copaci (%)" if slug == "forest_fire" else "Celule active (%)"
-                density = st.slider(density_label, 0, 100, 65 if slug == "forest_fire" else 25, key=f"{slug}_density") / 100
+                density = st.slider(density_label, 0, 100, key=f"{scope}_density") / 100
                 if slug == "forest_fire":
-                    fire_density = st.slider("Foc inițial (%)", 0, 100, 2, key=f"{slug}_fire") / 100
-            submitted = st.form_submit_button("Aplică configurația", type="primary", use_container_width=True)
+                    fire_density = st.slider("Foc inițial (%)", 0, 100, key=f"{scope}_fire") / 100
+            submitted = st.button("Aplică configurația", type="primary", use_container_width=True)
+    saved_settings = {suffix: st.session_state.get(f"{scope}_{suffix}", settings.get(suffix))
+                      for suffix in ("source", "original", "rows", "columns", "seed", "density", "fire")}
+    if saved_settings != experiment.metadata.settings:
+        experiment.save_settings(saved_settings)
     if submitted:
         try:
             if source == "Exemplu inclus":
@@ -142,6 +256,7 @@ def simulation_panel():
     error = st.session_state.pop("ui_error", None)
     if error:
         st.error(f"Operația nu a putut fi încheiată: {error}")
+    st.caption(f"{AUTOMATA[slug]} · {experiment.latest} generații calculate · Salvat: {experiment.metadata.updated_at}")
     state = experiment.displayed
     with st.container(border=True, key="simulation"):
         st.markdown(
@@ -160,7 +275,7 @@ def simulation_panel():
         st.slider("Viteză (pași/s)", .5, 6.0, step=.5, key=f"{prefix}_speed", on_change=change_speed, args=(f"{prefix}_speed",))
 
         # Setează cursorul înainte de instanțierea sliderului, niciodată după.
-        history_key = f"{slug}_{experiment.revision}_history"
+        history_key = f"{prefix}_history"
         st.session_state[history_key] = experiment.cursor
         if experiment.latest:
             st.slider("Istoric · generații calculate", 0, experiment.latest, key=history_key, on_change=change_history, args=(history_key,))

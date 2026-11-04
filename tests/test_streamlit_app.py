@@ -26,6 +26,79 @@ class StreamlitTests(unittest.TestCase):
     def button(self, label):
         return next(button for button in self.app.button if button.label == label)
 
+    @property
+    def scope(self):
+        return self.lab.active_id
+
+    def select_automaton(self, slug):
+        project = self.lab.select(slug)
+        self.app.selectbox(key="project_selector").set_value(project.project_id).run()
+
+    def restart_app(self):
+        from streamlit.testing.v1 import AppTest
+        root = self.lab.directory
+        self.lab.close()
+        self.lab = LabSession(root)
+        self.addCleanup(self.lab.close)
+        self.app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=30)
+        self.app.session_state["lab"] = self.lab
+        self.app.run()
+        self.assertFalse(self.app.exception)
+
+    def test_project_crud_dialog_rename_selection_delete(self):
+        original = self.lab.active_id
+        self.button("Proiect nou").click().run()
+        name = next(field for field in self.app.text_input if field.label == "Numele proiectului")
+        name.set_value("Al doilea Game of Life").run()
+        self.button("Creează proiectul").click().run()
+        self.assertFalse(self.app.exception)
+        created = self.lab.active_id
+        self.assertNotEqual(created, original)
+        self.assertEqual(len(self.lab.manager.list_projects()), 2)
+        rename = next(field for field in self.app.text_input if field.label == "Nume")
+        rename.set_value("Redenumit")
+        self.button("Redenumește").click().run()
+        self.assertEqual(self.lab.active.metadata.name, "Redenumit")
+        self.app.selectbox(key="project_selector").set_value(original).run()
+        self.assertEqual(self.lab.active_id, original)
+        self.app.selectbox(key="project_selector").set_value(created).run()
+        self.assertTrue(self.button("Șterge proiectul").disabled)
+        self.app.checkbox(key=f"delete_confirm_{created}").check().run()
+        self.button("Șterge proiectul").click().run()
+        self.assertFalse(self.app.exception)
+        self.assertEqual(self.lab.active_id, original)
+        self.assertEqual(len(list(self.lab.directory.joinpath(".trash").iterdir())), 1)
+
+    def test_refresh_restores_editor_random_controls_and_cursor(self):
+        scope = self.scope
+        self.app.radio(key=f"{scope}_source").set_value("Editor vizual").run()
+        grid = [["DEAD"] * 20 for _ in range(20)]
+        grid[3][4] = "ALIVE"
+        self.send_editor_grid(grid)
+        self.app.radio(key=f"{scope}_source").set_value("Aleatoare").run()
+        self.app.number_input(key=f"{scope}_seed").set_value(123).run()
+        next(slider for slider in self.app.slider if slider.label == "Celule active (%)").set_value(31).run()
+        self.button("Pas înainte").click().run()
+        self.button("Pas înainte").click().run()
+        self.button("Pas înapoi").click().run()
+        next(slider for slider in self.app.slider if slider.label.startswith("Viteză")).set_value(4.0).run()
+        self.restart_app()
+        self.assertEqual((self.lab.active.cursor, self.lab.active.latest, self.lab.active.speed), (1, 2, 4.0))
+        self.assertEqual(self.app.radio(key=f"{scope}_source").value, "Aleatoare")
+        self.assertEqual(self.app.number_input(key=f"{scope}_seed").value, 123)
+        self.assertEqual(next(slider for slider in self.app.slider if slider.label == "Celule active (%)").value, 31)
+        self.app.radio(key=f"{scope}_source").set_value("Editor vizual").run()
+        self.assertEqual(self.app.session_state[f"{scope}_matrix_draft"]["grid"], grid)
+
+    def test_reset_has_no_run_selector_and_replaces_history(self):
+        self.button("Pas înainte").click().run()
+        old_history = self.lab.active.history.directory
+        self.button("Resetare").click().run()
+        self.assertFalse(self.app.exception)
+        self.assertFalse(any(widget.label == "Rulare" for widget in self.app.selectbox))
+        self.assertEqual((self.lab.active.latest, self.lab.active.cursor), (0, 0))
+        self.assertFalse(old_history.exists())
+
     def send_editor_grid(self, grid):
         # AppTest nu are încă un widget dedicat componentelor v2. Simulăm mesajul
         # clientului, trecând prin deserializarea și callbackul reale Streamlit.
@@ -39,9 +112,9 @@ class StreamlitTests(unittest.TestCase):
 
     def test_visual_editor_applies_clicks_only_on_submit_and_resets(self):
         self.button("Pas înainte").click().run()
-        self.app.radio(key="game_of_life_source").set_value("Editor vizual").run()
+        self.app.radio(key=f"{self.scope}_source").set_value("Editor vizual").run()
         self.assertFalse(self.app.exception)
-        self.assertNotIn("Fișier JSON", self.app.radio(key="game_of_life_source").options)
+        self.assertNotIn("Fișier JSON", self.app.radio(key=f"{self.scope}_source").options)
         self.assertFalse(self.app.get("file_uploader"))
         grid = [["DEAD"] * 20 for _ in range(20)]
         grid[5][4:7] = ["ALIVE"] * 3
@@ -63,15 +136,17 @@ class StreamlitTests(unittest.TestCase):
     def test_visual_editor_three_state_drafts_survive_switch_and_resize(self):
         for slug, states in (("brians_brain", ["OFF", "FIRING", "DYING"]),
                              ("forest_fire", ["EMPTY", "TREE", "FIRE"])):
-            self.app.radio(key="automaton").set_value(slug).run()
-            self.app.radio(key=f"{slug}_source").set_value("Editor vizual").run()
+            project = self.lab.select(slug)
+            self.app.session_state["pending_project"] = project.project_id
+            self.app.run()
+            self.app.radio(key=f"{self.scope}_source").set_value("Editor vizual").run()
             grid = [[states[0]] * 20 for _ in range(20)]
             grid[0][:3] = states
             self.send_editor_grid(grid)
-            self.app.number_input(key=f"{slug}_editor_rows").set_value(7).run()
-            self.app.number_input(key=f"{slug}_editor_columns").set_value(9).run()
-            self.app.radio(key=f"{slug}_source").set_value("Aleatoare").run()
-            self.app.radio(key=f"{slug}_source").set_value("Editor vizual").run()
+            self.app.number_input(key=f"{self.scope}_editor_rows").set_value(7).run()
+            self.app.number_input(key=f"{self.scope}_editor_columns").set_value(9).run()
+            self.app.radio(key=f"{self.scope}_source").set_value("Aleatoare").run()
+            self.app.radio(key=f"{self.scope}_source").set_value("Editor vizual").run()
             self.button("Aplică configurația").click().run()
             self.assertEqual(self.lab.active.displayed.height, 7)
             self.assertEqual(self.lab.active.displayed.width, 9)
@@ -92,9 +167,12 @@ class StreamlitTests(unittest.TestCase):
         self.assertEqual((self.lab.active.cursor, self.lab.active.latest), (0, 2))
         self.button("Pas înainte").click().run()
         self.assertEqual((self.lab.active.cursor, self.lab.active.latest), (1, 2))
-        self.app.radio(key="automaton").set_value("brians_brain").run()
+        project = self.lab.select("brians_brain")
+        self.app.session_state["pending_project"] = project.project_id
+        self.app.run()
         self.assertEqual(self.lab.active.latest, 0)
-        self.app.radio(key="automaton").set_value("game_of_life").run()
+        project = self.lab.select("game_of_life")
+        self.app.selectbox(key="project_selector").set_value(project.project_id).run()
         self.assertEqual(self.lab.active.cursor, 1)
         self.button("Resetare").click().run()
         self.assertEqual((self.lab.active.cursor, self.lab.active.latest), (0, 0))

@@ -23,13 +23,19 @@ Cu mediul virtual activat, comanda de pornire este:
 python -m streamlit run streamlit_app.py
 ```
 
-Aplicația pornește cu exemplul inclus centrat într-o matrice `20 × 20`.
+Aplicația redeschide ultimul proiect în pauză, cu istoricul, cursorul, viteza,
+preferințele și ciorna editorului salvate. La prima pornire creează un proiect
+Game of Life cu exemplul inclus centrat într-o matrice `20 × 20`.
+În **Proiecte** poți crea mai multe experimente ale aceluiași automat, selecta
+proiectul activ, redenumi sau șterge cu confirmare. Ștergerea mută directorul în
+`projects/.trash/`, de unde poate fi recuperat manual. Identificatorul UUID al
+proiectului rămâne stabil la redenumire.
 În panoul lateral poți aplica exemplul original `5 × 5`, poți alege dimensiuni
 noi, genera o configurație aleatoare cu seed sau construi o matrice în **Editor vizual**.
 Alege starea de desenat și apasă pe celule; un al doilea click cu aceeași stare
 golește celula. Poți folosi toate stările automatului, redimensiona matricea
 (păstrând celulele care încap) sau apăsa **Golește matricea**. Matricele mari
-se pot derula în editor. Ciorna se păstrează separat pentru fiecare automat,
+se pot derula în editor. Ciorna se păstrează separat pentru fiecare proiect,
 inclusiv când schimbi sursa. Modificarea controalelor de configurare
 nu înlocuiește matricea până la apăsarea **Aplică configurația**. Configurațiile
 invalide nu înlocuiesc experimentul curent. Sunt acceptate matrici de maximum
@@ -43,8 +49,10 @@ invalide nu înlocuiesc experimentul curent. Sunt acceptate matrici de maximum
 - **Istoric** navighează numai între generațiile calculate și pune animația
   în pauză. Din trecut, pasul înainte sau rularea automată redau întâi istoricul
   existent, apoi continuă simularea, fără a suprascrie trecutul.
-- **Resetare** creează un experiment nou cu exact aceeași matrice inițială,
-  inclusiv pentru configurațiile aleatoare. Experimentele anterioare rămân pe disc.
+- **Resetare** revine la exact aceeași matrice inițială, inclusiv pentru
+  configurațiile aleatoare, și șterge istoricul calculat. **Aplică configurația**
+  înlocuiește matricea inițială și istoricul. Fiecare proiect păstrează o singură
+  simulare curentă; pentru un experiment separat creează alt proiect.
 - Rularea nu are limită numerică de generații. Se încheie când toate celulele
   sunt `DEAD` (Game of Life), `OFF` (Brian’s Brain) sau `EMPTY` (Forest Fire),
   atât pentru exemplele incluse, cât și pentru configurațiile aleatoare sau desenate.
@@ -54,7 +62,7 @@ invalide nu înlocuiesc experimentul curent. Sunt acceptate matrici de maximum
   **Pauză**; exemplul Game of Life inclus este un astfel de oscilator.
   În Forest Fire, copacii neatinși de foc fac matricea în continuare nevidă.
 
-Automatele au rulări independente. La schimbarea automatului, rularea anterioară
+Proiectele au rulări independente. La schimbarea proiectului, rularea anterioară
 intră în pauză; la revenire se păstrează matricea, cursorul și viteza.
 Statisticile corespund configurației afișate, inclusiv în trecut. Ciclurile sunt
 semnalate fără oprirea automată a oscilațiilor. Forest Fire folosește regulile
@@ -64,17 +72,18 @@ doar generarea configurației inițiale.
 Istoricele UI se salvează în:
 
 ```text
-experiments/ui/<sesiune>/<automat>/<experiment>/
+projects/<proiect-uuid>/runs/<rulare-uuid>/
 ```
 
-Fiecare experiment utilizează `SimulationHistory` cu buffer de 32 de matrice
-binare, fără o listă suplimentară cu toate configurațiile în memorie. Matricea
-inițială este salvată imediat. Pauza, navigarea în trecut, schimbarea automatului,
-golirea matricei și înlocuirea experimentului salvează bufferul. Închiderea
-forțată a browserului sau procesului nu garantează salvarea ultimilor pași:
-apasă **Pauză** înainte de închidere. Reîncărcarea paginii poate crea o sesiune
-nouă; redeschiderea experimentelor din disc se face prin API-ul și CLI-ul
-existente, fără a presupune restaurarea automată a sesiunii UI.
+UI-ul utilizează `DurableHistory`, compatibil cu loturile binare v2 și cu buffer
+de 32 de matrice. Fiecare generație nouă este confirmată pe disc înainte de a fi
+afișată, printr-un jurnal atomic `pending.bin`, reutilizat pentru lotul curent.
+Astfel nu se creează câte o pereche de fișiere pentru fiecare generație.
+La reluare, jurnalul este verificat și integrat în istoricul binar; metadatele
+cursorului sunt reconciliate cu generațiile existente. Definiția automatului
+se încarcă din istoricul salvat. Proiectele sunt proiectate pentru o singură
+sesiune locală, fără blocare între utilizatori. Detalii: [contractul persistenței](docs/PERSISTENCE.md).
+Istoricele vechi din `experiments/ui/` rămân pe disc; nu sunt importate automat.
 
 Fișierele interfeței sunt `streamlit_app.py`, `cellab_ui/controller.py`,
 `cellab_ui/presentation.py`, `cellab_ui/editor.py`, `cellab_ui/editor.js`,

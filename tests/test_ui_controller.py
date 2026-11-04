@@ -152,7 +152,7 @@ class ControllerTests(unittest.TestCase):
         self.assertFalse(experiment.is_empty)
         self.assertTrue(experiment.running)
 
-    def test_reset_preserves_random_initial_state_and_old_history(self):
+    def test_reset_preserves_random_initial_state_and_discards_old_history(self):
         experiment = self.experiment
         experiment.replace(random_grid("game_of_life", 12, 17, 19), "seed 19")
         initial = experiment.initial
@@ -164,7 +164,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual((experiment.latest, experiment.cursor), (0, 0))
         self.assertEqual(experiment.displayed, initial)
         self.assertTrue(old_history.closed)
-        self.assertTrue(old_history.directory.exists())
+        self.assertFalse(old_history.directory.exists())
         self.assertNotEqual(experiment.history.directory, old_history.directory)
 
     def test_invalid_configuration_preserves_existing_experiment(self):

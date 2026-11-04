@@ -19,7 +19,7 @@ def resized_grid(grid, height, width, empty):
 _component = None
 
 
-def render_editor(slug, definition):
+def render_editor(slug, definition, *, scope=None, saved_draft=None, on_save=None):
     import streamlit as st
     from streamlit.components.v2 import component
 
@@ -39,31 +39,39 @@ def render_editor(slug, definition):
         )
 
     # Aceste chei nu aparțin widgeturilor: supraviețuiesc schimbării automatului/sursei.
-    draft_key = f"{slug}_matrix_draft"
+    scope = scope or slug
+    draft_key = f"{scope}_matrix_draft"
     if draft_key not in st.session_state:
-        st.session_state[draft_key] = {"grid": [[EMPTY_STATES[slug]] * 20 for _ in range(20)], "revision": 0}
+        if saved_draft is not None:
+            checked_state(definition, saved_draft["grid"])
+        st.session_state[draft_key] = json.loads(json.dumps(saved_draft)) if saved_draft else {
+            "grid": [[EMPTY_STATES[slug]] * 20 for _ in range(20)], "revision": 0}
     draft = st.session_state[draft_key]
     empty = EMPTY_STATES[slug]
     dimensions = st.columns(2)
-    height = dimensions[0].number_input("Linii", 1, MAX_SIDE, len(draft["grid"]), key=f"{slug}_editor_rows")
-    width = dimensions[1].number_input("Coloane", 1, MAX_SIDE, len(draft["grid"][0]), key=f"{slug}_editor_columns")
+    height = dimensions[0].number_input("Linii", 1, MAX_SIDE, len(draft["grid"]), key=f"{scope}_editor_rows")
+    width = dimensions[1].number_input("Coloane", 1, MAX_SIDE, len(draft["grid"][0]), key=f"{scope}_editor_columns")
     if (height, width) != (len(draft["grid"]), len(draft["grid"][0])):
         draft["grid"] = resized_grid(draft["grid"], height, width, empty)
         draft["revision"] += 1
-    brush = st.radio("Starea de desenat", definition.states, index=1, format_func=label,
-                     key=f"{slug}_editor_brush", horizontal=True)
+    brush = st.radio("Starea de desenat", definition.states,
+                     index=definition.states.index(draft.get("brush", definition.states[1])), format_func=label,
+                     key=f"{scope}_editor_brush", horizontal=True)
+    draft["brush"] = brush
     st.caption("Apasă o celulă pentru a aplica starea aleasă. Apasă din nou pentru a o goli. Derulează pentru matrici mari.")
-    if st.button("Golește matricea", key=f"{slug}_editor_clear", use_container_width=True):
+    if st.button("Golește matricea", key=f"{scope}_editor_clear", use_container_width=True):
         draft["grid"] = [[empty] * width for _ in range(height)]
         draft["revision"] += 1
 
-    widget_key = f"{slug}_editor_cells_{draft['revision']}"
+    widget_key = f"{scope}_editor_cells_{draft['revision']}"
 
     def save_draft():
         grid = st.session_state[widget_key]["grid"]
         checked_state(definition, grid)
         if len(grid) == height and len(grid[0]) == width:
             draft["grid"] = [row[:] for row in grid]
+            if on_save:
+                on_save(draft)
         st.session_state.skip_tick = True
 
     _component(
@@ -74,4 +82,6 @@ def render_editor(slug, definition):
               "labels": {state: label(state) for state in definition.states}})},
         default={"grid": draft["grid"]}, on_grid_change=save_draft,
     )
+    if on_save and draft != saved_draft:
+        on_save(draft)
     return [row[:] for row in draft["grid"]]
