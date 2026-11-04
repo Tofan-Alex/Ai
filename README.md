@@ -2,6 +2,103 @@
 
 Simulator generic de automate celulare — proiect AI, Deliverable 2.
 
+## Interfață Streamlit
+
+CelLab include o interfață în română pentru **Game of Life**, **Brian’s Brain** și
+**Forest Fire**, cu matrice colorată, rulare automată, control pas cu pas și istoric.
+Motorul și demonstrația în terminal folosesc în continuare numai biblioteca
+standard. Interfața necesită și dependențele din `requirements.txt`.
+
+Instalare pe Windows, din directorul proiectului:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python -m streamlit run streamlit_app.py
+```
+
+Cu mediul virtual activat, comanda de pornire este:
+
+```bash
+python -m streamlit run streamlit_app.py
+```
+
+Aplicația pornește cu exemplul inclus centrat într-o matrice `20 × 20`.
+În panoul lateral poți aplica exemplul original `5 × 5`, poți alege dimensiuni
+noi, genera o configurație aleatoare cu seed sau construi o matrice în **Editor vizual**.
+Alege starea de desenat și apasă pe celule; un al doilea click cu aceeași stare
+golește celula. Poți folosi toate stările automatului, redimensiona matricea
+(păstrând celulele care încap) sau apăsa **Golește matricea**. Matricele mari
+se pot derula în editor. Ciorna se păstrează separat pentru fiecare automat,
+inclusiv când schimbi sursa. Modificarea controalelor de configurare
+nu înlocuiește matricea până la apăsarea **Aplică configurația**. Configurațiile
+invalide nu înlocuiesc experimentul curent. Sunt acceptate matrici de maximum
+`100 × 100`. Încărcarea JSON a fost înlocuită de editorul vizual.
+
+- **Pornește / Pauză** animează generațiile la viteza aleasă, între 0,5 și 6
+  pași/s. Viteza efectivă depinde și de durata calculului și a randării; un tick
+  întârziat nu sare peste generații.
+- **Pas înainte** execută exact o tranziție în pauză; **Pas înapoi** afișează
+  generația anterioară. În timpul animației, butoanele de pas sunt dezactivate.
+- **Istoric** navighează numai între generațiile calculate și pune animația
+  în pauză. Din trecut, pasul înainte sau rularea automată redau întâi istoricul
+  existent, apoi continuă simularea, fără a suprascrie trecutul.
+- **Resetare** creează un experiment nou cu exact aceeași matrice inițială,
+  inclusiv pentru configurațiile aleatoare. Experimentele anterioare rămân pe disc.
+- Rularea nu are limită numerică de generații. Se încheie când toate celulele
+  sunt `DEAD` (Game of Life), `OFF` (Brian’s Brain) sau `EMPTY` (Forest Fire),
+  atât pentru exemplele incluse, cât și pentru configurațiile aleatoare sau desenate.
+  Ultima matrice goală se afișează și se salvează, iar istoricul rămâne navigabil.
+  La Brian’s Brain, celulele `DYING` sunt urmărite până devin și ele `OFF`.
+  Configurațiile stabile și oscilatorii care nu sunt goale continuă până apeși
+  **Pauză**; exemplul Game of Life inclus este un astfel de oscilator.
+  În Forest Fire, copacii neatinși de foc fac matricea în continuare nevidă.
+
+Automatele au rulări independente. La schimbarea automatului, rularea anterioară
+intră în pauză; la revenire se păstrează matricea, cursorul și viteza.
+Statisticile corespund configurației afișate, inclusiv în trecut. Ciclurile sunt
+semnalate fără oprirea automată a oscilațiilor. Forest Fire folosește regulile
+deterministe existente, fără regenerare sau aprindere spontană; seed-ul afectează
+doar generarea configurației inițiale.
+
+Istoricele UI se salvează în:
+
+```text
+experiments/ui/<sesiune>/<automat>/<experiment>/
+```
+
+Fiecare experiment utilizează `SimulationHistory` cu buffer de 32 de matrice
+binare, fără o listă suplimentară cu toate configurațiile în memorie. Matricea
+inițială este salvată imediat. Pauza, navigarea în trecut, schimbarea automatului,
+golirea matricei și înlocuirea experimentului salvează bufferul. Închiderea
+forțată a browserului sau procesului nu garantează salvarea ultimilor pași:
+apasă **Pauză** înainte de închidere. Reîncărcarea paginii poate crea o sesiune
+nouă; redeschiderea experimentelor din disc se face prin API-ul și CLI-ul
+existente, fără a presupune restaurarea automată a sesiunii UI.
+
+Fișierele interfeței sunt `streamlit_app.py`, `cellab_ui/controller.py`,
+`cellab_ui/presentation.py`, `cellab_ui/editor.py`, `cellab_ui/editor.js`,
+`cellab_ui/style.css` și `.streamlit/config.toml`.
+Randarea SVG păstrează celule pătrate inclusiv pentru matrici dreptunghiulare.
+Editorul folosește o componentă Streamlit bidirecțională (necesită Streamlit 1.66+),
+cu celule colorate clicabile și accesibile din tastatură. Celelalte controale sunt
+native Streamlit; animația folosește un fragment
+temporizat, fără bucle blocante. Mecanismul urmează documentația oficială
+[Streamlit fragments](https://docs.streamlit.io/develop/concepts/architecture/fragments).
+
+Verificare (cu dependențele instalate pentru testele UI):
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Testele de control verifică temporizarea, echivalența cu motorul, istoricul,
+resetarea, izolarea automatelor și oprirea la matrice goală. Testele `AppTest` verifică integrarea
+widgeturilor; sunt omise automat dacă Streamlit nu este instalat.
+Testele editorului includ mesajele clientului către Streamlit, aplicarea explicită,
+toate stările și păstrarea ciornei la redimensionare/schimbarea sursei.
+Handler-ele JavaScript pot fi verificate separat cu `node tests/editor_interaction.mjs`.
+
 ## Structura proiectului
 
 ```text
