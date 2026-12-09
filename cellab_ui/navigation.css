@@ -1,0 +1,19 @@
+.trajectory-navigation {color:#17324D; font:14px system-ui,sans-serif; padding:8px 0 16px;}
+              .nav-toolbar,.nav-timeline {display:flex; align-items:center; gap:10px; flex-wrap:wrap;}
+              button {border:1px solid #D7DEE4; border-radius:8px; background:white; color:#17324D;
+                padding:10px 14px; cursor:pointer; font:inherit; white-space:nowrap;}
+              button:hover:enabled {border-color:#16A6AA; background:#F0FAFA;}
+              button:disabled {opacity:.45; cursor:default;}
+              .nav-play {background:#16A6AA; color:white; border-color:#16A6AA;}
+              .nav-play:hover:enabled {background:#138b8f; color:white;}
+              fieldset {border:0; margin:0; padding:0 0 0 12px; display:flex; gap:12px;}
+              legend {font-size:12px; color:#647991; margin-bottom:5px;}
+              label {display:block;} fieldset label {white-space:nowrap;}
+              input {accent-color:#16A6AA;}
+              .nav-timeline {margin-top:16px; align-items:end;}
+              .nav-track {flex:1; min-width:180px;}
+              .nav-range {display:block; width:100%; margin-top:10px; cursor:pointer;}
+              .nav-number {display:block; width:110px; margin-top:6px; padding:7px;
+                border:1px solid #D7DEE4; border-radius:6px; font:inherit; color:inherit;}
+              .nav-progress {color:#647991; font-size:12px; margin-top:5px;}
+              :focus-visible {outline:2px solid #17324D; outline-offset:2px;}

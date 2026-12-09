@@ -4,6 +4,13 @@ Acest contract înlocuiește ipotezele inițiale ale planului despre identificat
 derivați din nume și flush separat pentru fiecare pas.
 Aplicația este destinată unei singure sesiuni locale. Nu există lock multi-sesiune.
 
+Proiectele acceptă și `automaton_slug="custom"`; `automaton_name` este un câmp
+opțional pentru eticheta din listă. Definiția completă a unui automat personalizat
+se păstrează în `runs/<id>/metadata.json`, prin același format binar v2.
+Aplicarea unor reguli noi publică o rulare nouă și ciorna compatibilă în metadatele
+proiectului înainte de eliminarea istoricului vechi. Proiectele existente fără
+`automaton_name` rămân compatibile.
+
 ## Model și directoare
 
 ```text

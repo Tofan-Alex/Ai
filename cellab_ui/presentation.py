@@ -50,9 +50,11 @@ def matrix_svg(state, definition):
     )
 
 
-def matrix_html(state, definition, generation):
+def matrix_html(state, definition, generation, *, max_height=None):
     data = base64.b64encode(matrix_svg(state, definition).encode()).decode()
     width = min(740, 520 * state.width / state.height)
+    if max_height is not None:
+        width = min(width, max_height * state.width / state.height)
     return (
         f'<div class="matrix-wrap"><img class="matrix" style="max-width:{width}px" '
         f'src="data:image/svg+xml;base64,{data}" '

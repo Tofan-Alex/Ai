@@ -43,7 +43,7 @@ def evaluation_plots(report, states, example, output):
     fig.savefig(output / "confusion.png", dpi=160)
     plt.close(fig)
     fig, ax = plt.subplots(figsize=(7, 4), layout="constrained")
-    for method in ("cnn", "persistence", "majority"):
+    for method in report["rollout"]:
         rows = report["rollout"][method]
         ax.plot([row["step"] for row in rows], [row["cell_accuracy"] for row in rows], marker="o", label=method)
     ax.set(xlabel="Predicted steps from initial world", ylabel="Cell accuracy", ylim=(0, 1.01),

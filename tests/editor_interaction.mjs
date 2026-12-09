@@ -3,7 +3,8 @@ import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
 async function load(name) {
-    const source = await readFile(new URL(`../cellab_ui/${name}`, import.meta.url), 'utf8');
+    let source = await readFile(new URL(`../cellab_ui/${name}`, import.meta.url), 'utf8');
+    if(name === 'canvas.js') source = await readFile(new URL('../cellab_ui/grid_renderer.js',import.meta.url),'utf8') + '\n' + source;
     return (await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)).default;
 }
 const render = await load('editor.js');
@@ -13,6 +14,9 @@ function surface() {
         createImageData(w, h) {return {data: new Uint8ClampedArray(w * h * 4)};},
         putImageData(image) {this.image = image; this.draws = (this.draws || 0) + 1;},
         fillRect() {},
+        setTransform() {}, clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
+        stroke() {this.strokes=(this.strokes||0)+1;},
+        drawImage(surface) {this.image=surface.getContext('2d').image;this.draws=(this.draws||0)+1;},
     };
     const canvas = {style: {}, attributes: {}, width: 0, height: 0,
         setAttribute(name, value) {this.attributes[name] = value;},
@@ -23,6 +27,7 @@ function surface() {
         parentElement: {querySelector(selector) {return selector === 'canvas' ? canvas : cursor;}}};
 }
 const event = (r, c) => ({button: 0, pointerId: 1, clientX: c * 24 + 12, clientY: r * 24 + 12, preventDefault() {}});
+globalThis.document = {createElement:()=>surface().canvas};
 for (const labels of [['DEAD', 'ALIVE'], ['OFF', 'FIRING', 'DYING'], ['EMPTY', 'TREE', 'FIRE']]) {
     const board = surface();
     const changes = [];
@@ -73,6 +78,7 @@ for (const cellWidth of [1, 2, 4]) {
     assert.deepEqual(Array.from(board.context.image.data), [0, 0, 0, 255, 22, 166, 170, 255]);
     renderMatrix({...board, data: {...data, label: 'Generația următoare'}});
     assert.equal(board.context.draws, 1);
+    assert.equal(board.context.strokes, 1,'Cell separators are painted once and cached with the state');
     assert.equal(board.canvas.attributes['aria-label'], 'Generația următoare');
 }
 console.log('Canvas: culori, bytes/celulă, drag, ștergere, tastatură, patch-uri și confirmări OK');

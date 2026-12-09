@@ -204,9 +204,16 @@ class StreamlitTests(unittest.TestCase):
         self.button("Pas înainte").click().run()
         self.button("Pas înapoi").click().run()
         self.assertEqual((self.lab.active.cursor, self.lab.active.latest), (1, 2))
-        history = next(slider for slider in self.app.slider if slider.label.startswith("Istoric"))
-        history.set_value(0).run()
+        history = next(item for item in self.app.get('bidi_component') if 'history_cursor' in item.proto.component_name)
+        widgets = self.app._tree.get_widget_states()
+        message = widgets.widgets.add()
+        message.id = history.proto.id
+        message.json_value = json.dumps({'command': {'frame': 0, 'sequence': 1}})
+        self.app._run(widgets)
         self.assertEqual((self.lab.active.cursor, self.lab.active.latest), (0, 2))
+        for _ in range(3):
+            self.app.run()
+            self.assertEqual((self.lab.active.cursor, self.lab.active.latest), (0, 2))
         self.button("Pas înainte").click().run()
         self.assertEqual((self.lab.active.cursor, self.lab.active.latest), (1, 2))
         project = self.lab.select("brians_brain")
@@ -258,6 +265,24 @@ class StreamlitTests(unittest.TestCase):
         self.restart_app()
         self.assertEqual((self.lab.active.speed, self.lab.active.display_fps), (50, 5))
         self.assertFalse(self.app.exception)
+
+    def test_running_speed_changes_and_presets_never_request_full_rerun(self):
+        import streamlit as st
+        from unittest.mock import patch
+
+        self.assertEqual(next(s for s in self.app.slider if s.label.startswith('Viteză')).value, 2.)
+        self.assertEqual(next(s for s in self.app.slider if s.label.startswith('Afișare')).value, 10)
+        self.button("Pornește").click().run()
+        with patch("streamlit.rerun", wraps=st.rerun) as rerun:
+            for value in (8., 50., 2., 24.):
+                next(s for s in self.app.slider if s.label.startswith('Viteză')).set_value(value).run()
+                self.assertFalse(self.app.exception)
+                self.assertEqual(self.lab.active.speed, value)
+                self.assertTrue(self.lab.active.running)
+            self.app.radio(key=f"{self.scope}_playback_preset").set_value("Foarte rapidă").run()
+            self.assertEqual((self.lab.active.speed, self.lab.active.display_fps), (50., 30))
+            rerun.assert_not_called()
+        self.button("Pauză").click().run()
 
     def test_random_game_of_life_continues_past_9_and_23_without_limit(self):
         experiment = self.lab.active

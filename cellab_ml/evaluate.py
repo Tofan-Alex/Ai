@@ -71,6 +71,13 @@ def evaluate(dataset, checkpoint, output=None, batch_size=64, rollout_steps=(1, 
     loader = torch_loader(test, batch_size)
     device = next(model.parameters()).device
     methods = {name: Metrics(definition.states) for name in ("cnn", "persistence", "majority")}
+    bayes_model = None
+    bayes_metadata = None
+    if (Path(checkpoint).parent / "naive_bayes.json").exists():
+        from .naive_bayes import load_naive_bayes
+        bayes_model, bayes_metadata = load_naive_bayes(Path(checkpoint).parent, definition,
+                                                      saved["dataset_manifest_sha256"])
+        methods["naive_bayes"] = Metrics(definition.states)
     loss_sum = cells = 0
     majority = int(saved["majority_class"])
     with torch.inference_mode():
@@ -82,22 +89,30 @@ def evaluate(dataset, checkpoint, output=None, batch_size=64, rollout_steps=(1, 
             methods["cnn"].update(expected, scores.argmax(1).cpu().numpy(), current)
             methods["persistence"].update(expected, current, current)
             methods["majority"].update(expected, np.full_like(expected, majority), current)
+            if bayes_model is not None:
+                estimates = np.stack([bayes_model.predict_array(array) for array in current])
+                methods["naive_bayes"].update(expected, estimates, current)
     horizons = sorted(set(rollout_steps))
     rollout = {name: {n: Metrics(definition.states) for n in horizons} for name in methods}
     count = min(rollout_runs, len(test["initial"]))
     initial = test["initial"][:count]
     simulators = [Simulator(definition, to_state(array, definition)) for array in initial]
     predicted = torch.tensor(initial.astype(np.int64), device=device)
+    bayes_predicted = initial.copy()
     example = None
     with torch.inference_mode():
         for step in range(1, horizons[-1] + 1):
             expected = np.stack([to_array(simulator.step_binary()) for simulator in simulators])
             predicted = torch.cat([model(batch).argmax(1) for batch in predicted.split(batch_size)])
+            if bayes_model is not None:
+                bayes_predicted = np.stack([bayes_model.predict_array(array) for array in bayes_predicted])
             if step in horizons:
                 prediction = predicted.cpu().numpy()
                 rollout["cnn"][step].update(expected, prediction)
                 rollout["persistence"][step].update(expected, initial)
                 rollout["majority"][step].update(expected, np.full_like(expected, majority))
+                if bayes_model is not None:
+                    rollout["naive_bayes"][step].update(expected, bayes_predicted)
                 example = (expected[0], prediction[0])
     scenarios = {}
     for name, initial_state in known_worlds(manifest["automaton_slug"], definition).items():
@@ -114,6 +129,7 @@ def evaluate(dataset, checkpoint, output=None, batch_size=64, rollout_steps=(1, 
         "rollout": {name: [{"step": step, **metrics.result()} for step, metrics in by_step.items()]
                     for name, by_step in rollout.items()},
         "known_patterns": scenarios,
+        "naive_bayes_sha256": bayes_metadata["sha256"] if bayes_metadata else None,
         "notes": ["One-step predictions use exact inputs; rollout feeds each method its own predictions.",
                   "Majority class is determined on training targets only.",
                   "Known patterns are additional sanity checks; they do not select the model.",

@@ -20,12 +20,29 @@ class TrajectoryComparison:
     predicted: SimulationHistory
     rows: list
     _storage: TemporaryDirectory = field(repr=False)
+    bayes: SimulationHistory | None = None
+    analysis: object | None = field(default=None, repr=False)
+    _predictors: tuple | None = field(default=None, repr=False)
+
+    def ensure_analysis(self):
+        if self.analysis is None and self._predictors is not None:
+            from .analysis import analysis_for
+            self.analysis = analysis_for(self, *self._predictors)
+        return self.analysis
 
     def close(self):
+        if self.analysis is not None:
+            self.analysis.close()
         self._storage.cleanup()
 
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
-def compare_trajectory(model, initial, steps, *, progress=None):
+
+def compare_trajectory(model, initial, steps, *, progress=None, bayes_model=None):
     """Păstrează ambele evoluții în loturi binare, într-un director temporar.
 
     `cell_accuracy` măsoară rollout-ul autonom. `one_step_accuracy` măsoară
@@ -36,6 +53,8 @@ def compare_trajectory(model, initial, steps, *, progress=None):
     if type(steps) is not int or not 1 <= steps <= MAX_COMPARISON_STEPS:
         raise ValueError(f"Numărul de pași trebuie să fie între 1 și {MAX_COMPARISON_STEPS}.")
     initial = to_state(to_array(initial), model.definition)
+    if bayes_model is not None and bayes_model.definition != model.definition:
+        raise ValueError("Modelele trebuie să aparțină aceluiași automat.")
     storage = TemporaryDirectory(prefix="cellab-nn-")
     try:
         directory = Path(storage.name)
@@ -43,6 +62,11 @@ def compare_trajectory(model, initial, steps, *, progress=None):
         predicted = SimulationHistory(directory / "predicted", model.definition, buffer_size=32)
         simulator = Simulator(model.definition, initial, history=exact)
         predicted.append_binary(initial)
+        bayes = None
+        bayes_state = initial
+        if bayes_model is not None:
+            bayes = SimulationHistory(directory / "bayes", model.definition, buffer_size=32)
+            bayes.append_binary(initial)
         autonomous = initial
         rows = []
         for step in range(1, steps + 1):
@@ -55,14 +79,25 @@ def compare_trajectory(model, initial, steps, *, progress=None):
             rows.append({"step": step, "cell_accuracy": 1 - errors / expected.size,
                          "one_step_accuracy": float(np.mean(expected == to_array(one_step))),
                          "wrong_cells": errors, "exact_matrix": errors == 0})
+            if bayes is not None:
+                bayes_one_step = bayes_model.predict_state(previous_exact)
+                bayes_state = (bayes_one_step if previous_exact == bayes_state
+                               else bayes_model.predict_state(bayes_state))
+                bayes.append_binary(bayes_state)
+                bayes_errors = int(np.count_nonzero(expected != to_array(bayes_state)))
+                rows[-1].update(bayes_cell_accuracy=1 - bayes_errors / expected.size,
+                               bayes_one_step_accuracy=float(np.mean(expected == to_array(bayes_one_step))),
+                               bayes_wrong_cells=bayes_errors, bayes_exact_matrix=bayes_errors == 0)
             if progress is not None:
                 progress(step, steps)
         exact.close()
         predicted.close()
+        if bayes is not None:
+            bayes.close()
     except BaseException:
         storage.cleanup()
         raise
-    return TrajectoryComparison(exact, predicted, rows, storage)
+    return TrajectoryComparison(exact, predicted, rows, storage, bayes, _predictors=(model, bayes_model))
 
 
 def summarize_trajectory(states, definition, *, cell_type, target=None):

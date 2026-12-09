@@ -2,6 +2,82 @@
 
 Simulator generic de automate celulare — proiect AI, Deliverable 2 și 3.
 
+## Automate personalizate în simulator
+
+În **Proiect nou → Personalizat (JSON)** poți importa un fișier sau edita direct
+definiția JSON: nume, stări, reguli, rază Moore și margini fixe/periodice.
+Proiectul pornește dintr-o matrice aleatoare sau din editorul vizual, care folosește
+toate stările declarate. Definiția este salvată împreună cu istoricul și se
+restaurează la redeschidere, fără dependență de fișierele automatelor incluse.
+
+În **Definiția automatului · import / editare / export** poți exporta definiția
+oricărui proiect și modifica regulile unui proiect personalizat. Aplicarea
+regulilor începe un istoric nou de la matricea afișată. Dacă au fost eliminate
+stări prezente în matrice, noua matrice este umplută cu prima stare declarată.
+Prima stare este folosită la ștergere în editor și ca fundal la generarea aleatoare;
+celelalte stări împart egal densitatea aleasă. Nu este presupusă o stare inactivă:
+automatele personalizate rulează până la pauză, inclusiv din matrice uniforme.
+Simulatorul acceptă razele Moore validate de motor; comparația CNN/Naive Bayes
+acceptă în prezent numai raza 1.
+
+## Comparație CNN și Naive Bayes
+
+Navigarea și redarea comparației au un navigator cu confirmări numerotate:
+clickurile rapide păstrează ultimul pas cerut, chiar dacă un răspuns întârzie.
+Slideshow-ul rulează local prin `requestAnimationFrame`, cu loturi de cadre
+preîncărcate și memorie limitată. Python este apelat la comenzile utilizatorului
+și la încărcarea lotului următor, nu pentru fiecare cadru. Curbele și exportul
+CSV nu se reconstruiesc la fiecare cadru. Matricele și hărțile de erori folosesc
+Canvas-uri persistente, cu separatoare între celule și rezoluție adaptată ecranului.
+**Redă slideshow** pornește simultan cele trei istorice, cu
+vitezele **Lentă** (1 pas/s), **Medie** (6 pași/s) și **Foarte rapidă** (24 pași/s).
+La ultimul cadru se oprește; o nouă redare reîncepe de la 0. Navigarea manuală
+pune slideshow-ul în pauză. Dacă randarea întârzie, nu sunt sărite generații.
+
+Simulatorul are și preseturi suplimentare de redare (1, 8 și 50 pași/s), păstrând
+cursoarele independente pentru viteză și cadre/s. Schimbarea vitezei și comenzile
+din simulator actualizează numai panoul simulării, fără rerandarea întregii pagini.
+Vitezele sunt ținte; performanța depinde de dimensiunea matricelor și de sistem.
+Cursorul istoricului folosește confirmări de secvență; actualizările animației
+nu suprascriu o selecție mai nouă primită din browser. Alegerea unui pas pune
+simulatorul în pauză și păstrează generațiile deja calculate.
+
+Cele cinci întrebări sunt analizate **independent de cursor și de numărul cadrelor
+vizuale**. **Pasul X pentru matrice** stabilește separat matricea cerută și exportată,
+fără a modifica slideshow-ul. Tipul celulelor și **Pasul Y pentru numărarea celulelor**
+se aleg independent de X. Analiza rulează într-un fir de lucru, cu istoric temporar pe disc, până
+la primul ciclu pentru fiecare metodă. La ciclu, analiza acelei metode se oprește
+și rezolvă inclusiv pași Y foarte mari prin perioada ciclului. Sunt disponibile
+matricea după Y pași, numărul celulelor X, stabilizarea, ciclul și prima apariție a
+configurației căutate. Modificarea lui X/Y sau a țintei nu reantrenează modelele și
+nu modifică istoria vizuală. Un eveniment absent este declarat imposibil numai
+după verificarea ciclului. Până atunci răspunsul rămâne «Se calculează în fundal»;
+pentru evoluții foarte lungi calculul poate fi oprit explicit.
+
+Fiecare antrenare nouă salvează atât CNN-ul, cât și un clasificator **Categorical
+Naive Bayes**, pe exact aceleași tranziții din partiția **train**. Naive Bayes
+folosește cele nouă celule din fereastra `3×3`, inclusiv centrul, ca trăsături
+categoriale independente condiționat de starea următoare. Învață frecvențele din
+exemple, cu Laplace smoothing (`alpha=1`); nu citește regulile de tranziție și
+nu folosește partițiile validation/test pentru antrenare.
+
+Interfața afișează acuratețea validation a CNN-ului după fiecare epocă, acuratețea
+validation a epocii selectate după loss și acuratețea validation Naive Bayes.
+Comparația arată simulatorul exact, predicțiile ambelor modele, hărți de erori și
+acurateți separate. Fiecare model își alimentează propria evoluție; separat este
+măsurată predicția unui pas din starea exactă anterioară. Curbele, tabelul pe pași,
+exportul CSV, întrebările despre evoluție și exportul matricelor JSON includ și
+Naive Bayes. Pasul 0 este comun celor trei evoluții.
+
+Modelele Naive Bayes sunt salvate fără pickle în `naive_bayes.npz` și
+`naive_bayes.json`, lângă `best.pt`. La încărcare se verifică definiția, identitatea
+datasetului și checksum-ul. Pentru un CNN mai vechi poți apăsa **Antrenează Naive
+Bayes pe datasetul acestui CNN**, dacă datasetul original și `config.json` mai
+sunt disponibile. Un CNN fără model Bayes rămâne utilizabil separat.
+
+Metoda categorială urmează [formula standard Naive Bayes](https://scikit-learn.org/stable/modules/naive_bayes.html#categorical-naive-bayes);
+implementarea folosește NumPy și nu adaugă dependențe.
+
 ## Deliverable 3: experiment cu rețele neuronale
 
 Pachetul `cellab_ml` generează dataseturi de tranziții pentru cele trei automate,

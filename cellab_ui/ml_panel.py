@@ -37,7 +37,7 @@ def _experiment_definition(st, experiment):
         st.error(f"Definiția automatului nu este validă: {error}")
         return None
     st.markdown(legend_html(definition), unsafe_allow_html=True)
-    slug = next((name for name in AUTOMATA if definition_for(name) == definition), None)
+    slug = next((name for name in AUTOMATA if definition_for(name) == definition), "custom")
     return definition, slug
 
 
@@ -47,15 +47,16 @@ def _random_test_matrix(st, definition, slug):
     cols = columns[1].number_input("Coloane", 1, MAX_COMPARISON_SIDE, 20, key="ml_test_columns")
     seed = columns[2].number_input("Seed (opțional)", min_value=0, max_value=2**31 - 1, value=None,
                                    placeholder="Aleator la fiecare generare", key="ml_test_seed")
-    density_label = "Copaci (%)" if slug == "forest_fire" else "Celule active (%)"
+    density_label = ("Copaci (%)" if slug == "forest_fire" else
+                     "Celule în celelalte stări (%)" if slug == "custom" else "Celule active (%)")
     density = st.slider(density_label, 0, 100, 65 if slug == "forest_fire" else 25,
                         key=f"ml_test_density_{slug}") / 100
     fire = st.slider("Foc inițial (%)", 0, 100, 2, key="ml_test_fire") / 100 if slug == "forest_fire" else .02
-    settings = (slug, int(rows), int(cols), seed, density, fire)
+    settings = (definition, slug, int(rows), int(cols), seed, density, fire)
     if st.button("Generează matricea de test", key="ml_generate_test"):
         used_seed = randbits(31) if seed is None else int(seed)
         try:
-            grid = random_grid(slug, int(rows), int(cols), used_seed, density, fire)
+            grid = random_grid(slug, int(rows), int(cols), used_seed, density, fire, definition=definition)
             initial = checked_state(definition, grid)
         except ValueError as error:
             st.error(f"Matricea de test nu a putut fi generată. {error}")
@@ -133,6 +134,7 @@ def _training_panel(st, definition, running):
                 st.error("Instalează dependențele ML: python -m pip install -r requirements-ml.txt")
                 return
             progress = st.progress(0, text="Pregătesc experimentul…")
+            validation_metric = st.empty()
             last_dataset_percent = -1
 
             def update(phase, fraction, message):
@@ -148,7 +150,10 @@ def _training_panel(st, definition, running):
             try:
                 result = train_automaton(definition, ROOT, runs=int(runs), steps=int(steps), size=int(size),
                                          epochs=int(epochs), seed=int(seed) if fixed_seed else None,
-                                         device=device, progress=update)
+                                         device=device, progress=update,
+                                         validation_progress=lambda row: validation_metric.metric(
+                                             f"Acuratețe validation CNN · epoca {row['epoch']}",
+                                             f"{row['validation_cell_accuracy']:.2%}"))
             except (ValueError, OSError, RuntimeError, KeyError, ImportError) as error:
                 progress.empty()
                 st.error(f"Experimentul nu a putut fi finalizat: {error}")
@@ -166,12 +171,17 @@ def _training_panel(st, definition, running):
             if "seed" in result:
                 status += f" Seed folosit {result['seed']}."
             st.success(status)
+            if "best_validation_accuracy" in training:
+                cols = st.columns(2)
+                cols[0].metric("Validation CNN · epoca selectată", f"{training['best_validation_accuracy']:.2%}")
+                cols[1].metric("Validation Naive Bayes", f"{training['naive_bayes']['validation']['cell_accuracy']:.2%}")
             st.write({"Exemple pe partiții": result["split_samples"]})
             scores = result["evaluation"]["one_step"]["cnn"]
             st.write(f"Test independent · celule corecte: {scores['cell_accuracy']:.2%} · "
                      f"matrice integral corecte: {scores['exact_matrix_accuracy']:.2%} · "
                      f"macro-F1: {scores['macro_f1']:.4f}")
-            st.caption("Modelul salvat poate fi reutilizat fără antrenare nouă pentru aceleași reguli.")
+            st.caption("CNN și Naive Bayes folosesc aceleași tranziții train; datele validation/test nu antrenează modelele. "
+                       "Naive Bayes învață din cele nouă celule observate, fără să citească regulile de tranziție.")
 
 
 def _event_text(answer, event):
@@ -197,7 +207,6 @@ def _model_accuracy(st, selected, definition):
     from cellab_ml.common import file_hash
     from cellab_ml.model import load_model
 
-    st.markdown("**Acuratețea modelului selectat**")
     report_path = selected.parent / "evaluation" / "report.json"
     if not report_path.is_file():
         st.info("Modelul nu are un raport de test salvat. Apasă «Compară predicția NN» "
@@ -218,50 +227,114 @@ def _model_accuracy(st, selected, definition):
     except (ValueError, OSError, RuntimeError, KeyError, TypeError, AttributeError) as error:
         st.warning(f"Acuratețea pe test nu poate fi afișată: {error}")
         return
-    columns = st.columns(3)
-    columns[0].metric("Acuratețe pe test", f"{values[0]:.2%}",
-                      help="Procentul celulelor prezise corect la un pas, pe date nefolosite la antrenare.")
-    columns[1].metric("Matrice integral corecte pe test", f"{values[1]:.2%}",
-                      help="Procentul matricelor de test în care toate celulele au fost prezise corect.")
-    columns[2].metric("Macro-F1 pe test", f"{values[2]:.4f}",
-                      help="Scor între 0 și 1 care acordă aceeași importanță fiecărei clase prezente.")
-    st.caption("Evaluare pe datele de test, separate de antrenare. "
-               "Acuratețea pe test măsoară o singură tranziție; la predicții repetate, erorile se pot acumula.")
+    bayes_scores = bayes_validation = None
+    if "naive_bayes" in report["one_step"]:
+        from cellab_ml.naive_bayes import load_naive_bayes
+        try:
+            _, metadata = load_naive_bayes(selected.parent, definition, checkpoint["dataset_manifest_sha256"])
+            if metadata["sha256"] != report.get("naive_bayes_sha256"):
+                raise ValueError("Raportul Naive Bayes nu corespunde modelului salvat.")
+            bayes_scores = report["one_step"]["naive_bayes"]
+            bayes_validation = metadata["validation"]["cell_accuracy"]
+        except (ValueError, OSError, KeyError) as error:
+            st.warning(str(error))
+    with st.expander("Evaluarea modelelor · validation și test"):
+        st.caption("Aceste scoruri măsoară un singur pas pe date separate de antrenare. "
+                   "Scorurile matricei alese apar mai jos, în comparația pas cu pas.")
+        columns = st.columns(2)
+        with columns[0].container(border=True):
+            st.markdown("**CNN · rețea neuronală**")
+            st.metric("Acuratețe pe test", f"{values[0]:.2%}")
+            if "validation_accuracy" in checkpoint:
+                st.metric("Validation CNN · model selectat", f"{checkpoint['validation_accuracy']:.2%}")
+            st.caption(f"Matrice integral corecte: {values[1]:.2%} · Macro-F1: {values[2]:.4f}")
+        with columns[1].container(border=True):
+            st.markdown("**Naive Bayes**")
+            if bayes_scores is not None:
+                st.metric("Acuratețe Naive Bayes pe test", f"{bayes_scores['cell_accuracy']:.2%}")
+                st.metric("Validation Naive Bayes · model selectat", f"{bayes_validation:.2%}")
+                st.caption(f"Matrice integral corecte: {bayes_scores['exact_matrix_accuracy']:.2%} · "
+                           f"Macro-F1: {bayes_scores['macro_f1']:.4f}")
+            else:
+                st.caption("Nu există un raport de test compatibil pentru Naive Bayes.")
 
 
 def _answers_panel(st, comparison, definition):
-    from cellab_ml.queries import summarize_trajectory
-
-    st.markdown("**Întrebări despre evoluție**")
-    st.caption("Pașii sunt relativi la matricea de pornire a comparației. "
-               "Concluziile NN descriu evoluția prezisă; răspunsurile exacte provin din simulator. "
-               "Lipsa unui eveniment până la limita calculată nu înseamnă că nu va apărea niciodată.")
-    cell_type = st.selectbox("Tipul X pentru numărare", definition.states, format_func=label, key="ml_count_state")
+    st.markdown("**Întrebări despre evoluție · analiză independentă**")
+    st.caption("Analiza continuă în fundal până la primul ciclu, indiferent de pasul afișat sau de numărul "
+               "de cadre pregătite pentru slideshow. După detectarea ciclului, pașii mari se rezolvă direct. "
+               "CNN și Naive Bayes descriu propriile predicții; simulatorul oferă referința exactă.")
+    analysis = comparison.ensure_analysis()
+    if analysis is None:
+        st.info("Recalculează comparația pentru a porni analiza independentă.")
+        return
+    matrix_step = int(st.number_input("Pasul X pentru matrice", 0, 10**12,
+                                    value=10, key="ml_matrix_query_step",
+                                    help="Independent de pașii preziși pentru slideshow și de pasul Y folosit la numărare."))
+    controls = st.columns(2)
+    if st.session_state.get("ml_count_state") not in definition.states:
+        st.session_state.ml_count_state = definition.states[0]
+    cell_type = controls[0].selectbox("Tipul X pentru numărare", definition.states,
+                                      format_func=label, key="ml_count_state")
+    requested = int(controls[1].number_input("Pasul Y pentru numărarea celulelor", 0, 10**12,
+                                             value=10, key="ml_query_step"))
     target_text = st.text_area("Configurație căutată (opțional, matrice JSON cu aceleași dimensiuni)",
                                key="ml_target", height=90)
     try:
         target = checked_state(definition, json.loads(target_text)) if target_text.strip() else None
-        exact = summarize_trajectory(comparison.exact, definition, cell_type=cell_type, target=target)
-        predicted = summarize_trajectory(comparison.predicted, definition, cell_type=cell_type, target=target)
-    except HistoryCorruptionError:
-        raise
+        answers = analysis.snapshot(requested, cell_type, target)
+        matrix_answers = analysis.snapshot(matrix_step, cell_type)
+    except (HistoryCorruptionError, OSError) as error:
+        st.error(f"Istoricul analizei nu poate fi citit. Recalculează comparația. {error}")
+        return
     except (ValueError, TypeError) as error:
         st.error(f"Configurația căutată nu este validă: {error}")
         return
-    n = exact["steps"]
-    rows = [
-        {"Întrebare": f"Starea după {n} pași", "Simulator exact": f"Selectează pasul {n} în comparația de mai sus",
-         "Predicție NN": f"Selectează pasul {n} în comparația de mai sus"},
-        {"Întrebare": "Când devine stabilă?", "Simulator exact": _event_text(exact, "stable"),
-         "Predicție NN": _event_text(predicted, "stable")},
-        {"Întrebare": f"Câte celule {cell_type} sunt după {n} pași?", "Simulator exact": str(exact["count"]),
-         "Predicție NN": str(predicted["count"])},
-        {"Întrebare": "Intră într-un ciclu?", "Simulator exact": _event_text(exact, "cycle"),
-         "Predicție NN": _event_text(predicted, "cycle")},
-        {"Întrebare": "Apare configurația căutată?", "Simulator exact": _event_text(exact, "occurrence") if target else "Introdu configurația căutată",
-         "Predicție NN": _event_text(predicted, "occurrence") if target else "Introdu configurația căutată"},
-    ]
+    if analysis.finished.is_set():
+        if analysis.cancelled.is_set():
+            st.caption("Analiză oprită. Răspunsurile deja calculate rămân disponibile. Recalculează comparația pentru a relua analiza.")
+        elif all(answer["cycle"] is not None for answer in answers.values()):
+            st.success("Analiză încheiată: ciclurile au fost detectate. Pașii mari nu mai necesită simulare.")
+    else:
+        st.caption("Se calculează în fundal · " + " · ".join(
+            f"{name}: {answer['steps']} pași" for name, answer in answers.items()))
+    if st.button("Oprește analiza în fundal", key=f"analysis_stop_{id(comparison)}",
+                  disabled=analysis.finished.is_set()):
+        analysis.stop()
+    questions = [f"Cum arată matricea după {matrix_step} pași?", "Când devine stabilă?",
+                 f"Câte celule {cell_type} sunt după {requested} pași?", "Intră într-un ciclu?",
+                 "Apare configurația căutată?"]
+    rows = [{"Întrebare": question} for question in questions]
+    for name, answer in answers.items():
+        waiting = ("Oprită înainte de a afla răspunsul" if answer["cancelled"] else "Se calculează în fundal…")
+        if answer["error"]:
+            st.error(f"Analiza {name}: {answer['error']}")
+            waiting = "Calcul eșuat; reia comparația"
+        values = ["Disponibilă mai jos / pentru descărcare" if matrix_answers[name]["state"] is not None else waiting,
+                  _event_text(answer, "stable") if answer["cycle"] else waiting,
+                  str(answer["count"]) if answer["count"] is not None else waiting,
+                  _event_text(answer, "cycle") if answer["cycle"] else waiting,
+                  (_event_text(answer, "occurrence") if answer["occurrence"] is not None or answer["cycle"]
+                   else waiting) if target is not None else "Introdu configurația căutată"]
+        for row, value in zip(rows, values):
+            row[name] = value
     st.dataframe(rows, hide_index=True, width="stretch")
+    show_key = "ml_query_show_matrices"
+    show = st.checkbox("Arată matricile calculate pentru pasul X", key=show_key)
+    columns = st.columns(len(matrix_answers))
+    for column, (name, answer) in zip(columns, matrix_answers.items()):
+        with column:
+            if answer["state"] is None:
+                continue
+            if show:
+                from .canvas import render_matrix
+                st.markdown(f"**{name} · pasul {matrix_step}**")
+                render_matrix(answer["state"], definition, matrix_step,
+                              key=f"query_{id(comparison)}_{name}", max_height=200)
+            st.download_button(f"Descarcă matricea · {name}",
+                               json.dumps(BinaryCodec(definition).decode(answer["state"]), ensure_ascii=False),
+                               file_name=f"{name}_pas_{matrix_step}.json", mime="application/json",
+                               key=f"query_download_{id(comparison)}_{name}")
 
 
 def render_ml_panel(experiment, *, standalone=False):
@@ -292,6 +365,24 @@ def render_ml_panel(experiment, *, standalone=False):
         selected = st.selectbox("Model antrenat", checkpoints,
                                 format_func=lambda path: str(path.relative_to(ROOT)), key="ml_checkpoint")
         _model_accuracy(st, selected, definition)
+        bayes_paths = [selected.parent / name for name in ("naive_bayes.json", "naive_bayes.npz")]
+        if not all(path.exists() for path in bayes_paths):
+            st.info("Acest CNN nu are încă un model Naive Bayes. Antrenările noi salvează ambele modele pe aceleași date.")
+            config_path = selected.parent / "config.json"
+            if config_path.is_file() and st.button("Antrenează Naive Bayes pe datasetul acestui CNN",
+                                                   key="ml_train_bayes", disabled=experiment.running):
+                try:
+                    from cellab_ml.naive_bayes import train_naive_bayes
+                    from cellab_ml.model import load_model
+                    _, checkpoint = load_model(selected, definition)
+                    config = json.loads(config_path.read_text(encoding="utf-8"))
+                    train_naive_bayes(config["dataset"], selected.parent,
+                                      expected_manifest_hash=checkpoint["dataset_manifest_sha256"])
+                except (ValueError, OSError, RuntimeError, KeyError) as error:
+                    st.error(f"Naive Bayes nu a putut fi antrenat: {error}")
+                else:
+                    _discard_comparison(st)
+                    st.rerun()
         if start is None:
             return
         initial, base_generation = start
@@ -301,7 +392,8 @@ def render_ml_panel(experiment, *, standalone=False):
         st.session_state.setdefault("ml_steps", 5)
         steps = int(st.number_input("Pași preziși de rețea", min_value=1,
                                     max_value=MAX_COMPARISON_STEPS, key="ml_steps"))
-        signature = (str(selected), selected.stat().st_mtime_ns, initial, definition, steps, base_generation)
+        signature = (str(selected), selected.stat().st_mtime_ns, initial, definition, steps, base_generation,
+                     tuple(path.stat().st_mtime_ns if path.exists() else None for path in bayes_paths))
         frame_key = f"ml_frame_{steps}"
         frame_number_key = f"ml_frame_number_{steps}"
         if st.button("Compară predicția NN", disabled=experiment.running, key="ml_compare"):
@@ -318,8 +410,12 @@ def render_ml_panel(experiment, *, standalone=False):
 
                 _discard_comparison(st)
                 torch.set_num_threads(2)
-                model, _ = load_model(selected, definition)
-                comparison = compare_trajectory(model, initial, steps, progress=update)
+                model, checkpoint = load_model(selected, definition)
+                bayes_model = None
+                if any(path.exists() for path in bayes_paths):
+                    from cellab_ml.naive_bayes import load_naive_bayes
+                    bayes_model, _ = load_naive_bayes(selected.parent, definition, checkpoint["dataset_manifest_sha256"])
+                comparison = compare_trajectory(model, initial, steps, progress=update, bayes_model=bayes_model)
                 st.session_state.ml_result = (signature, comparison)
                 st.session_state[frame_key] = st.session_state[frame_number_key] = steps
             except (ValueError, OSError, RuntimeError, KeyError, ImportError) as error:
@@ -328,7 +424,10 @@ def render_ml_panel(experiment, *, standalone=False):
             finally:
                 progress.empty()
         result = st.session_state.get("ml_result")
-        if result is None or result[0] != signature or not isinstance(result[1].exact, SimulationHistory):
+        if result is None:
+            return
+        if result[0] != signature or not isinstance(result[1].exact, SimulationHistory):
+            _discard_comparison(st)
             return
         try:
             _comparison_results(st, result[1], definition, base_generation, selected, frame_key, frame_number_key)
@@ -336,67 +435,68 @@ def render_ml_panel(experiment, *, standalone=False):
             st.error("Istoricul comparației nu poate fi citit. Apasă din nou «Compară predicția NN».")
 
 
-def _comparison_results(st, comparison, definition, base_generation, selected, frame_key, frame_number_key):
-    from cellab import AutomatonDefinition, Boundary, Neighborhood
-    from cellab_ml.common import to_array, to_state
+def _comparison_frame(st, comparison, definition, base_generation, selected, frame_key, frame_number_key):
+    from .playback import FramePlayback
+    from .comparison_player import render_player
 
     steps = len(comparison.rows)
-    st.session_state.setdefault(frame_key, steps)
-    st.session_state.setdefault(frame_number_key, st.session_state[frame_key])
+    playback_key = f"{frame_key}_playback"
+    identity_key = f"{frame_key}_comparison"
+    if st.session_state.get(identity_key) != id(comparison):
+        st.session_state[playback_key] = FramePlayback(frame=steps)
+        st.session_state[identity_key] = id(comparison)
+    playback = st.session_state[playback_key]
 
-    def sync_frame(source, target):
-        st.session_state[target] = st.session_state[source]
+    def sync_widgets():
+        st.session_state[frame_key] = playback.frame
+        st.session_state[frame_number_key] = playback.frame
 
-    navigation = st.columns([3, 1])
-    frame = navigation[0].slider("Pas afișat în comparație", 0, steps, key=frame_key,
-                                 on_change=sync_frame, args=(frame_key, frame_number_key))
-    navigation[1].number_input("Mergi la pasul", 0, steps, key=frame_number_key,
-                               on_change=sync_frame, args=(frame_number_key, frame_key))
-    exact = comparison.exact.get_binary_state(frame)
-    predicted = comparison.predicted.get_binary_state(frame)
-    mismatch = to_array(exact) != to_array(predicted)
-    error_definition = AutomatonDefinition(1, "Celule greșite", ("DEAD", "FIRE"),
-                                           Neighborhood(), Boundary("fixed", "DEAD"), (), "keep")
-    errors = to_state(mismatch.astype("uint8"), error_definition)
-    for column, title, state, state_definition in zip(
-            st.columns(3), ("Simulator exact", "Predicție NN", "Celule greșite"),
-            (exact, predicted, errors), (definition, definition, error_definition)):
-        column.markdown(f"**{title}**")
-        column.markdown(matrix_html(state, state_definition, base_generation + frame), unsafe_allow_html=True)
-    accuracy = float((~mismatch).mean())
-    metrics = st.columns(3)
-    metrics[0].metric("Acuratețe NN la pasul afișat", f"{accuracy:.2%}",
-                      help="Proporția celulelor în care predicția autonomă coincide cu simulatorul exact.")
-    metrics[1].metric("Celule greșite la pasul afișat", f"{int(mismatch.sum())} / {mismatch.size}")
-    first_error = next((row["step"] for row in comparison.rows if row["wrong_cells"]), None)
-    metrics[2].metric("Primul pas cu diferențe", first_error if first_error is not None else "—")
-    if frame == 0:
-        st.caption("La pasul 0 se afișează aceeași matrice inițială, înainte de orice predicție.")
-    if frame != steps:
-        st.caption(f"La pasul final ({steps}), acuratețea NN este {comparison.rows[-1]['cell_accuracy']:.2%}.")
-    st.line_chart({"Pași": [row["step"] for row in comparison.rows],
+    sync_widgets()
+    render_player(comparison, definition, base_generation, playback,
+                  key=f"{frame_key}_navigation_{id(comparison)}", on_update=sync_widgets)
+
+
+def _comparison_results(st, comparison, definition, base_generation, selected, frame_key, frame_number_key):
+    # Only the small playback region reruns when navigating or animating.
+    @st.fragment
+    def frame_panel():
+        _comparison_frame(st, comparison, definition, base_generation, selected, frame_key, frame_number_key)
+
+    frame_panel()
+    st.markdown("### Evoluția acurateții")
+    curves = {"Pași": [row["step"] for row in comparison.rows],
                    "Evoluție NN autonomă": [row["cell_accuracy"] for row in comparison.rows],
-                   "Un pas din starea exactă": [row["one_step_accuracy"] for row in comparison.rows]},
-                  x="Pași", x_label="Pași de predicție")
+                   "Un pas din starea exactă": [row["one_step_accuracy"] for row in comparison.rows]}
+    if comparison.bayes is not None:
+        curves["Evoluție Naive Bayes autonomă"] = [row["bayes_cell_accuracy"] for row in comparison.rows]
+        curves["Naive Bayes · un pas din starea exactă"] = [row["bayes_one_step_accuracy"] for row in comparison.rows]
+    st.line_chart(curves, x="Pași", x_label="Pași de predicție")
     st.caption("Evoluția autonomă alimentează rețeaua cu propriile predicții. "
                "Curba «Un pas din starea exactă» folosește matricea simulatorului de la pasul anterior.")
     with st.expander("Rezultatele pentru fiecare pas"):
-        st.dataframe([{"Pas": row["step"], "Acuratețe evoluție NN": row["cell_accuracy"],
+        table = [{"Pas": row["step"], "Acuratețe evoluție NN": row["cell_accuracy"],
                        "Acuratețe un pas din starea exactă": row["one_step_accuracy"],
                        "Celule greșite": row["wrong_cells"], "Matrice identice": row["exact_matrix"]}
-                      for row in comparison.rows], hide_index=True, width="stretch")
+                      for row in comparison.rows]
+        if comparison.bayes is not None:
+            for entry, row in zip(table, comparison.rows):
+                entry.update({"Acuratețe Naive Bayes": row["bayes_cell_accuracy"],
+                              "Naive Bayes · un pas": row["bayes_one_step_accuracy"],
+                              "Celule greșite · Naive Bayes": row["bayes_wrong_cells"],
+                              "Matrice identice · Naive Bayes": row["bayes_exact_matrix"]})
+        st.dataframe(table, hide_index=True, width="stretch")
         csv_output = StringIO()
         writer = csv.DictWriter(csv_output, fieldnames=list(comparison.rows[0]))
         writer.writeheader()
         writer.writerows(comparison.rows)
         st.download_button("Descarcă rezultatele CSV", csv_output.getvalue(),
                            file_name="comparatie_nn.csv", mime="text/csv")
-    _answers_panel(st, comparison, definition)
-    codec = BinaryCodec(definition)
-    st.download_button("Descarcă matricele la pasul afișat", json.dumps({
-        "step": frame, "initial": codec.decode(comparison.exact.get_binary_state(0)), "exact": codec.decode(exact),
-        "predicted": codec.decode(predicted)}, ensure_ascii=False),
-        file_name=f"comparatie_pas_{frame}.json", mime="application/json")
+    # Queries refresh independently of both the timeline and the static exports.
+    @st.fragment(run_every=.5)
+    def answers_panel():
+        _answers_panel(st, comparison, definition)
+
+    answers_panel()
     report_path = selected.parent / "evaluation" / "report.json"
     if report_path.exists():
         st.download_button("Descarcă raportul de test JSON", report_path.read_bytes(),

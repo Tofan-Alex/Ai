@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from cellab import BinaryCodec, BinaryState, SimulationHistory, Simulator, load_automaton
+from cellab import BinaryCodec, BinaryState, SimulationHistory, Simulator, load_automaton, automaton_to_dict
 
 ROOT = Path(__file__).resolve().parents[1]
 AUTOMATA = {
@@ -62,12 +62,14 @@ def _check_shape(height, width):
         raise ValueError(f"Dimensiunile trebuie să fie întregi între 1 și {MAX_SIDE}.")
 
 
-def random_grid(slug, height, width, seed, density=0.25, fire_density=0.02):
+def random_grid(slug, height, width, seed, density=0.25, fire_density=0.02, *, definition=None):
     _check_shape(height, width)
-    definition = definition_for(slug)
+    definition = definition if definition is not None else definition_for(slug)
     if not 0 <= density <= 1 or not 0 <= fire_density <= 1:
         raise ValueError("Proporțiile trebuie să fie între 0 și 1.")
-    if slug == "forest_fire":
+    if slug == "custom":
+        weights = (1 - density,) + (density / (len(definition.states) - 1),) * (len(definition.states) - 1)
+    elif slug == "forest_fire":
         if density + fire_density > 1:
             raise ValueError("Proporția copacilor și a focului nu poate depăși 100%.")
         weights = (1 - density - fire_density, density, fire_density)
@@ -140,6 +142,9 @@ class Experiment:
 
     @property
     def is_empty(self):
+        # A custom state's name/order does not imply an absorbing empty world.
+        if self.slug == "custom":
+            return False
         state = self.simulator.current_binary_state if self.cursor == self.latest else self.displayed
         if getattr(self, '_empty_state', None) is state:
             return self._empty_value
@@ -282,11 +287,14 @@ class ProjectExperiment(Experiment):
             history.close()
             raise
 
-    def _save(self, progress_only=False):
+    def _save(self, progress_only=False, *, editor_draft=None):
         from .project_manager import timestamp
         # Recitește pentru a nu suprascrie ciorna, preferințele sau numele noi.
         current = self.metadata if progress_only else self.manager.get_project(self.project_id)
         current.active_run = self.metadata.active_run
+        current.automaton_name = self.definition.name
+        if editor_draft is not None:
+            current.editor_draft = editor_draft
         current.height, current.width = self.initial.height, self.initial.width
         current.speed = self.speed
         current.display_fps = self.display_fps
@@ -341,28 +349,36 @@ class ProjectExperiment(Experiment):
             self._save()
         return changed
 
-    def replace(self, grid, source):
+    def replace(self, grid, source, *, definition=None):
         from .durable_history import DurableHistory
-        state = checked_state(self.definition, grid)
+        definition = self.definition if definition is None else definition
+        automaton_to_dict(definition)
+        if self.slug != "custom" and definition != self.definition:
+            raise ValueError("Regulile proprii necesită un proiect personalizat.")
+        state = checked_state(definition, grid)
         self.pause()
         run_id = uuid4().hex
-        history = DurableHistory(self.manager.run_path(self.project_id, run_id), self.definition, buffer_size=32)
+        history = DurableHistory(self.manager.run_path(self.project_id, run_id), definition, buffer_size=32)
         try:
-            replacement = Simulator(self.definition, state, history)
+            replacement = Simulator(definition, state, history)
             history.flush()
         except Exception:
             history.close()
             raise
         self.history.close()
         self.simulator = replacement
+        definition_changed = self.definition != definition
+        self.definition = definition
         self.initial = state
         self.source = source
         self.cursor = 0
         self.running = False
         self.revision += 1
         self.metadata.active_run = run_id
+        draft = ({"grid": BinaryCodec(definition).decode(state), "revision": 0, "brush": definition.states[1]}
+                 if definition_changed else None)
         try:
-            self._save()
+            self._save(editor_draft=draft)
         except OSError:
             history.close()
             restored = type(self)(self.manager, self.project_id)
@@ -439,8 +455,8 @@ class LabSession:
                 return self.switch_project(item.id)
         return self.create_and_select(AUTOMATA[slug], slug, example_grid(slug, 20, 20), "Exemplu centrat · 20 × 20")
 
-    def create_and_select(self, name, slug, grid, source="Exemplu inclus", speed=2.0):
-        metadata = self.manager.create_project(name, slug, grid, source, speed)
+    def create_and_select(self, name, slug, grid, source="Exemplu inclus", speed=2.0, *, definition=None):
+        metadata = self.manager.create_project(name, slug, grid, source, speed, definition=definition)
         return self.switch_project(metadata.id)
 
     def rename_current(self, name):

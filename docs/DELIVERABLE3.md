@@ -1,5 +1,16 @@
 # Deliverable 3 — dataset de generații și experiment CNN
 
+Actualizare: antrenarea salvează acum și un clasificator Categorical Naive Bayes
+pe aceeași partiție train, fără acces la regulile de tranziție. Modelul folosește
+cele nouă stări observate în fereastra `3×3`, cu Laplace smoothing (`alpha=1`).
+Validation/test sunt folosite exclusiv pentru evaluare. Rezultatele Naive Bayes
+apar în raportul `one_step` și `rollout`, în curbele de evaluare și în comparația
+interactivă, cu istoric, hartă de erori, acuratețe și coloane CSV separate.
+CNN-ul afișează și acuratețea validation după fiecare epocă și pentru epoca
+selectată după minimum validation loss. Fișierele noi sunt `naive_bayes.npz`
+(numărători) și `naive_bayes.json` (identitate dataset, definiție și validation).
+Pentru proiecte personalizate în simulator, vezi [README](../README.md).
+
 Obiectiv: rețeaua învață tranziția `generația t → generația t+1` din exemple
 produse de simulatorul exact. Același flux suportă Game of Life, Brian's Brain
 și Forest Fire, cu un model separat pentru fiecare automat. Antrenarea este
@@ -263,13 +274,28 @@ Se măsoară separat predicția
 unui singur pas pornind din starea exactă anterioară, pentru a diferenția eroarea
 locală de acumularea erorilor. Modelele incompatibile sunt respinse.
 
-Panoul răspunde separat pentru simulator și NN la cele cinci întrebări: starea
-după N pași, stabilizare, apariția unei configurații, numărul celulelor de tip X
-și cicluri. Configurația căutată trebuie să aibă aceleași dimensiuni ca matricea
-de pornire; pasul 0 este inclus. Un punct fix este un ciclu de perioadă 1.
-Dacă nu există un ciclu detectat, un eveniment absent este raportat ca
-necunoscut după orizontul calculat, nu ca imposibil pentru tot viitorul.
-Concluziile NN sunt despre evoluția prezisă, nu garanții pentru automatul real.
+Panoul răspunde separat pentru simulator, CNN și Naive Bayes la cele cinci
+întrebări: starea după Y pași, stabilizare, apariția unei configurații, numărul
+celulelor de tip X și cicluri. X și Y se aleg separat, independent de cursorul
+vizual. Un lucrător în fundal continuă fiecare evoluție până la primul ciclu;
+pașii vizuali nu trebuie calculați sau parcurși manual pentru a afla răspunsul.
+După detectarea ciclului, inclusiv pașii foarte mari sunt rezolvați prin perioada
+lui. Configurația căutată trebuie să aibă aceleași dimensiuni ca matricea de pornire;
+pasul 0 este inclus. Un punct fix este un ciclu de perioadă 1. Cât timp nu există
+un ciclu și evenimentul nu a apărut, se afișează calcul în curs. Calculul poate fi
+oprit fără a declara fals că un eveniment este imposibil. Concluziile modelelor
+sunt despre evoluțiile prezise, nu garanții pentru automatul real.
+
+**Redă slideshow** parcurge sincron cele trei istorice la 1, 6 sau 24 pași/s
+(Lentă / Medie / Foarte rapidă), cu pauză și oprire la ultimul cadru. Navigatorul
+reține comenzile rapide prin numere de secvență și confirmări; răspunsurile
+întârziate nu suprascriu pași ceruți mai recent. Navigarea și întrebările se
+actualizează în fragmente separate, fără reconstruirea graficelor la fiecare pas.
+Slideshow-ul este redat local în browser, cu `requestAnimationFrame` și loturi
+de cadre preîncărcate. Nu există un timer Python care să rerandeze interfața la
+fiecare cadru. Pachetele de cadre și cache-urile sunt limitate ca dimensiune;
+matricele, hărțile de erori și acuratețile sunt sincronizate în aceeași componentă.
+Canvas-urile păstrează grila de separatoare și sunt reutilizate între cadre.
 
 Comparația are propriul director temporar, separat de istoricul proiectului.
 Cadrele rămân disponibile în sesiunea curentă. Poți descărca matricele pasului

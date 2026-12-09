@@ -54,9 +54,9 @@ def render_editor(slug, definition, *, scope=None, saved_draft=None, on_save=Non
         if saved_draft is not None:
             checked_state(definition, saved_draft["grid"])
         st.session_state[draft_key] = json.loads(json.dumps(saved_draft)) if saved_draft else {
-            "grid": [[EMPTY_STATES[slug]] * 20 for _ in range(20)], "revision": 0}
+            "grid": [[EMPTY_STATES.get(slug, definition.states[0])] * 20 for _ in range(20)], "revision": 0}
     draft = st.session_state[draft_key]
-    empty = EMPTY_STATES[slug]
+    empty = EMPTY_STATES.get(slug, definition.states[0])
     dimensions = st.columns(2)
     height = dimensions[0].number_input("Linii", 1, MAX_SIDE, len(draft["grid"]), key=f"{scope}_editor_rows")
     width = dimensions[1].number_input("Coloane", 1, MAX_SIDE, len(draft["grid"][0]), key=f"{scope}_editor_columns")

@@ -23,7 +23,7 @@ def canvas_payload(state, definition, generation):
     }
 
 
-def render_matrix(state, definition, generation, *, key):
+def render_matrix(state, definition, generation, *, key, max_height=None):
     from streamlit.components.v2 import component
 
     global _component
@@ -36,6 +36,9 @@ def render_matrix(state, definition, generation, *, key):
                 canvas {display:block; width:100%; height:auto; image-rendering:pixelated;
                         border:1px solid #D7DEE4;}
             ''',
-            js=Path(__file__).with_name('canvas.js').read_text(encoding='utf-8'),
+            js=(Path(__file__).with_name('grid_renderer.js').read_text(encoding='utf-8') + '\n' +
+                Path(__file__).with_name('canvas.js').read_text(encoding='utf-8')),
         )
-    _component(key=key, data=canvas_payload(state, definition, generation))
+    data = canvas_payload(state, definition, generation)
+    data['max_height'] = max_height
+    _component(key=key, data=data)

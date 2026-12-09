@@ -25,7 +25,7 @@ def training_volume_error(runs, steps, size):
 
 
 def train_automaton(definition, root, *, runs=60, steps=15, size=16, epochs=8,
-                    seed=None, device="auto", progress=None):
+                    seed=None, device="auto", progress=None, validation_progress=None):
     """Fiecare apel creează artefacte noi; modelele existente rămân intacte.
 
     Un seed omis este ales aleator și salvat în manifest și în rezultat.
@@ -67,9 +67,14 @@ def train_automaton(definition, root, *, runs=60, steps=15, size=16, epochs=8,
     samples = sum(info["samples"] for info in manifest["splits"].values())
     batch_size = max(1, min(32, MAX_BATCH_CELLS // size**2))
     report("training", 0, f"Dataset: {samples} tranziții. Încep antrenarea pe {device.upper()}…")
+    def epoch_progress(row, total):
+        report("training", row["epoch"] / total,
+               f"Epoca {row['epoch']}/{total} · acuratețe validation: {row['validation_cell_accuracy']:.2%}")
+        if validation_progress is not None:
+            validation_progress(row)
+
     summary = train(dataset, output, epochs=epochs, batch_size=batch_size, seed=seed, device=device,
-                    progress=lambda row, total: report("training", row["epoch"] / total,
-                        f"Epoca {row['epoch']}/{total} · acuratețe validation: {row['validation_cell_accuracy']:.2%}"))
+                    progress=epoch_progress)
     report("evaluation", 0, "Evaluez pe simulările test, separate de antrenare…")
     evaluation = evaluate(dataset, output / "best.pt", batch_size=batch_size, rollout_steps=[1, 5, 10, 20],
                           rollout_runs=min(9, manifest["splits"]["test"]["runs"]), device=device)

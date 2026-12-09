@@ -109,7 +109,8 @@ def train(dataset, output, epochs=20, batch_size=64, learning_rate=.001, hidden=
                         "automaton": manifest["automaton"], "automaton_slug": manifest["automaton_slug"],
                         "automaton_fingerprint": manifest["automaton_fingerprint"], "hidden": hidden,
                         "dataset_manifest_sha256": config["dataset_manifest_sha256"], "majority_class": majority,
-                        "epoch": epoch, "validation_loss": val_loss}, temporary_checkpoint)
+                        "epoch": epoch, "validation_loss": val_loss,
+                        "validation_accuracy": val_metrics["cell_accuracy"]}, temporary_checkpoint)
             temporary_checkpoint.replace(output / "best.pt")
         else:
             stale += 1
@@ -126,9 +127,13 @@ def train(dataset, output, epochs=20, batch_size=64, learning_rate=.001, hidden=
             print(f"Early stopping: {patience} epoci fără îmbunătățire pe validation.", flush=True)
             break
     summary = {"best_epoch": best_epoch, "best_validation_loss": best_loss,
+               "best_validation_accuracy": history[best_epoch - 1]["validation_cell_accuracy"],
                "initial_validation_loss": initial_validation_loss,
                "epochs_completed": len(history), "elapsed_seconds": time.perf_counter() - started,
                "checkpoint": "best.pt", "test_evaluated": False, "device": str(device)}
+    from .naive_bayes import train_naive_bayes
+    summary["naive_bayes"] = train_naive_bayes(dataset, output,
+                                             expected_manifest_hash=config["dataset_manifest_sha256"])
     write_json(output / "training_summary.json", summary)
     from .plots import training_plot
     training_plot(history, output / "training.png")

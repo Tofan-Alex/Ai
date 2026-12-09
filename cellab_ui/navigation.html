@@ -1,0 +1,20 @@
+<div class="trajectory-navigation">
+              <div class="nav-toolbar">
+                <button type="button" class="nav-prev" aria-label="Pas anterior">← Pas anterior</button>
+                <button type="button" class="nav-play" aria-label="Redă slideshow">▶ Redă slideshow</button>
+                <button type="button" class="nav-next" aria-label="Pas următor">Pas următor →</button>
+                <fieldset><legend>Viteză slideshow</legend>
+                  <label><input class="nav-rate" type="radio" name="rate" value="1"> Lentă</label>
+                  <label><input class="nav-rate" type="radio" name="rate" value="6"> Medie</label>
+                  <label><input class="nav-rate" type="radio" name="rate" value="24"> Foarte rapidă</label>
+                </fieldset>
+              </div>
+              <div class="nav-timeline">
+                <label class="nav-track">Pas afișat în comparație
+                  <input class="nav-range" type="range" min="0" step="1" aria-label="Pas afișat în comparație">
+                </label>
+                <label>Mergi la pasul
+                  <input class="nav-number" type="number" min="0" step="1" aria-label="Mergi la pasul">
+                </label>
+              </div><div class="nav-progress" aria-live="off"></div>
+            </div>

@@ -78,6 +78,12 @@ h1, h2, h3, p, label { color: #17324D; }
 .pill { background: #EDF8F8; color: #12868A; padding: 4px 9px; border-radius: 20px; font-size: .75rem; font-weight: 550; }
 .matrix-wrap { display: flex; justify-content: center; align-items: center; padding: 0 0 18px; min-height: 80px; }
 .matrix { display: block; width: 100%; height: auto; border: 1px solid #E3E9EF; }
+.st-key-prediction_comparison .matrix-wrap { padding-bottom: 0; }
+.comparison-error-legend { display: flex; flex-wrap: wrap; gap: 16px; margin: 14px 0; font-size: .85rem; }
+.comparison-error-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.comparison-error-legend i { width: 12px; height: 12px; border-radius: 3px; }
+.comparison-error-legend .correct { background: #D7DEE4; }
+.comparison-error-legend .wrong { background: #EF854E; }
 .legend { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-bottom: 14px; }
 .legend span, .stat > span { display: flex; align-items: center; gap: 7px; color: #647991; font-size: .8rem; }
 .legend i, .stat i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; flex-shrink: 0; }

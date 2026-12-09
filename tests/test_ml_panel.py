@@ -33,6 +33,24 @@ class MLPanelTests(unittest.TestCase):
         self.app = AppTest.from_string(APP, default_timeout=15)
         self.app.session_state["lab"] = self.lab
 
+    def navigate(self, frame, steps):
+        """Send the same acknowledged command as the real browser component."""
+        result = self.app.session_state["ml_result"][1]
+        key = f"ml_frame_{steps}_navigation_{id(result)}"
+        component = next(item for item in self.app.get('bidi_component') if key in item.proto.id)
+        widgets = self.app._tree.get_widget_states()
+        message = widgets.widgets.add()
+        message.id = component.proto.id
+        sequence = self.app.session_state[f"{key}_ack"] + 1
+        message.json_value = json.dumps({"command": {"frame": frame, "sequence": sequence,
+                                                      "rate": 6, "playing": False}})
+        self.app._run(widgets)
+
+    def player_data(self):
+        component = next(item for item in self.app.get('bidi_component')
+                         if 'buffered_comparison' in item.proto.component_name)
+        return json.loads(component.proto.json)
+
     def test_optional_panel_does_not_require_a_model(self):
         self.app.run()
         self.assertFalse(self.app.exception)
@@ -110,7 +128,8 @@ class MLPanelTests(unittest.TestCase):
         self.app.button(key="ml_compare").click().run()
         self.assertFalse(self.app.exception)
         self.assertFalse(self.app.error)
-        self.assertEqual(self.app.metric[0].label, "Acuratețe NN la pasul afișat")
+        self.assertEqual(self.player_data()["maximum"], 5)
+        self.assertFalse(self.player_data()["has_bayes"])
         self.assertEqual(initial, self.lab.active.displayed)
         self.assertEqual(history_length, len(self.lab.active.history))
         save_model(definition_for("forest_fire"))
@@ -158,22 +177,29 @@ class MLPanelTests(unittest.TestCase):
             self.assertEqual(history.buffered_count, 0)
             self.assertTrue(any(history.directory.glob("chunk_*.bin")))
             self.assertEqual(history.get_binary_state(0), expected)
+        self.assertIsNotNone(result.bayes)
+        self.assertEqual(result.bayes.persisted_count, 4001)
+        self.assertEqual(result.bayes.get_binary_state(0), expected)
         final_exact = result.exact.get_binary_state(4000)
         final_prediction = result.predicted.get_binary_state(4000)
         self.assertEqual(final_exact, Simulator(project.definition, expected).run_binary(4000))
         self.assertEqual(result.rows[-1]["step"], 4000)
         expected_accuracy = (to_array(final_exact) == to_array(final_prediction)).mean()
-        accuracy = next(metric for metric in self.app.metric if metric.label == "Acuratețe NN la pasul afișat")
-        self.assertEqual(accuracy.value, f"{expected_accuracy:.2%}")
-        self.assertEqual(self.app.slider(key="ml_frame_4000").value, 4000)
-        self.app.number_input(key="ml_frame_number_4000").set_value(125).run()
+        data = self.player_data()
+        packet = next(p for p in data["windows"] if p["start"] <= 4000 < p["start"] + p["count"])
+        row = packet["rows"][4000 - packet["start"]]
+        self.assertEqual(row["cell_accuracy"], expected_accuracy)
+        expected_bayes_accuracy = (to_array(final_exact) == to_array(result.bayes.get_binary_state(4000))).mean()
+        self.assertEqual(row["bayes_cell_accuracy"], expected_bayes_accuracy)
+        self.assertEqual(self.app.session_state["ml_frame_4000"], 4000)
+        self.navigate(125, 4000)
         self.assertFalse(self.app.exception)
-        self.assertEqual(self.app.slider(key="ml_frame_4000").value, 125)
-        self.app.slider(key="ml_frame_4000").set_value(3999).run()
+        self.assertEqual(self.app.session_state["ml_frame_4000"], 125)
+        self.navigate(3999, 4000)
         self.assertFalse(self.app.exception)
-        self.assertEqual(self.app.number_input(key="ml_frame_number_4000").value, 3999)
+        self.assertEqual(self.app.session_state["ml_frame_number_4000"], 3999)
         self.app.number_input(key="ml_test_seed").set_value(28).run()
-        self.assertFalse(any(metric.label == "Acuratețe NN la pasul afișat" for metric in self.app.metric))
+        self.assertFalse(any('buffered_comparison' in item.proto.component_name for item in self.app.get('bidi_component')))
         self.app.button(key="ml_generate_test").click().run()
         self.assertNotEqual(self.app.session_state["ml_generated_test"][2], expected)
         self.app.number_input(key="ml_steps").set_value(5)
@@ -214,6 +240,9 @@ class MLPanelTests(unittest.TestCase):
         self.assertFalse(self.app.error)
         trained = self.app.session_state["ml_training_result"]
         self.assertTrue(Path(trained["checkpoint"]).is_file())
+        self.assertTrue((Path(trained["checkpoint"]).parent / "naive_bayes.npz").is_file())
+        self.assertTrue(any("Validation CNN" in metric.label for metric in self.app.metric))
+        self.assertTrue(any("Validation Naive Bayes" in metric.label for metric in self.app.metric))
         manifest, loaded = load_manifest(trained["dataset"])
         self.assertEqual(loaded, definition)
         self.assertEqual(manifest["config"]["seed"], trained["seed"])
@@ -221,13 +250,60 @@ class MLPanelTests(unittest.TestCase):
         self.assertEqual(self.app.selectbox(key="ml_checkpoint").value, Path(trained["checkpoint"]))
         test_accuracy = next(metric for metric in self.app.metric if metric.label == "Acuratețe pe test")
         self.assertEqual(test_accuracy.value, f"{trained['evaluation']['one_step']['cnn']['cell_accuracy']:.2%}")
-        self.app.button(key="ml_compare").click().run()
+        import streamlit as st
+        import csv
+        from io import StringIO
+        downloads, curves = {}, []
+        original_download, original_chart = st.download_button, st.line_chart
+
+        def capture_download(label, data, *args, **kwargs):
+            downloads[label] = data
+            return original_download(label, data, *args, **kwargs)
+
+        def capture_chart(data, *args, **kwargs):
+            curves.append(data)
+            return original_chart(data, *args, **kwargs)
+
+        with patch("streamlit.download_button", side_effect=capture_download), \
+                patch("streamlit.line_chart", side_effect=capture_chart):
+            self.app.button(key="ml_compare").click().run()
         self.assertFalse(self.app.exception)
         self.assertFalse(self.app.error)
+        csv_rows = list(csv.DictReader(StringIO(downloads["Descarcă rezultatele CSV"])))
+        self.assertIn("bayes_cell_accuracy", csv_rows[0])
+        self.assertIn("bayes_one_step_accuracy", csv_rows[0])
+        self.assertEqual(len(csv_rows), 5)
+        self.assertIn("Evoluție Naive Bayes autonomă", curves[0])
+        self.assertIn("Evoluție NN autonomă", curves[0])
         self.addCleanup(self.app.session_state["ml_result"][1].close)
-        self.app.slider(key="ml_frame_5").set_value(0).run()
-        step_accuracy = next(metric for metric in self.app.metric if metric.label == "Acuratețe NN la pasul afișat")
-        self.assertEqual(step_accuracy.value, "100.00%")
+        comparison = self.app.session_state["ml_result"][1]
+        self.assertIsNotNone(comparison.bayes)
+        self.assertIn("bayes_one_step_accuracy", comparison.rows[0])
+        self.app.number_input(key="ml_query_step").set_value(10**12 - 1).run()
+        self.assertFalse(self.app.exception)
+        query_rows = self.app.dataframe[-1].value
+        count_row = query_rows.iloc[2]
+        # Exact alternating automaton resolves this beyond the five visual frames.
+        self.assertEqual(count_row["Simulator exact"], "4")
+        self.assertEqual(len(comparison.exact), 6)
+        self.assertEqual(self.app.session_state["ml_frame_5"], 5)
+        with patch("streamlit.download_button", side_effect=capture_download):
+            self.app.number_input(key="ml_matrix_query_step").set_value(17).run()
+        query_rows = self.app.dataframe[-1].value
+        self.assertIn("17 pași", query_rows.iloc[0]["Întrebare"])
+        self.assertIn(str(10**12 - 1), query_rows.iloc[2]["Întrebare"])
+        self.assertEqual(query_rows.iloc[2]["Simulator exact"], "4")
+        from cellab import Simulator
+        expected_matrix = Simulator(definition, grid).run(17)
+        self.assertEqual(json.loads(downloads["Descarcă matricea · Simulator exact"]), expected_matrix)
+        self.assertEqual(self.app.number_input(key="ml_steps").value, 5)
+        self.assertEqual(self.app.session_state["ml_frame_5"], 5)
+        self.navigate(0, 5)
+        self.assertEqual(self.player_data()["frame"], 0)
+        import base64
+        initial_packet = self.player_data()["windows"][0]
+        frames = initial_packet["frames"]
+        self.assertEqual(base64.b64decode(frames['exact'])[:9], base64.b64decode(frames['cnn'])[:9])
         self.app.text_area(key="ml_target").set_value(json.dumps(grid)).run()
         answers = self.app.dataframe[-1].value
         self.assertEqual(len(answers), 5)

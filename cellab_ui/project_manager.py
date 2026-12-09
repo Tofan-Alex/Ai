@@ -11,7 +11,7 @@ import re
 import shutil
 from uuid import uuid4
 
-from cellab import Simulator
+from cellab import Simulator, automaton_to_dict
 from cellab.history import _atomic_json, _atomic_write, _read_json
 from .durable_history import DurableHistory
 
@@ -52,6 +52,7 @@ class ProjectMetadata:
     settings: dict = field(default_factory=dict)
     editor_draft: dict | None = None
     schema_version: int = 1
+    automaton_name: str | None = None
 
 
 class ProjectManager:
@@ -84,7 +85,8 @@ class ProjectManager:
             valid_id(metadata.active_run)
             valid_name(metadata.name)
             if (metadata.id != project_id or metadata.schema_version != 1 or
-                    metadata.automaton_slug not in AUTOMATA or
+                    metadata.automaton_slug not in (*AUTOMATA, "custom") or
+                    metadata.automaton_name is not None and not isinstance(metadata.automaton_name, str) or
                     any(type(x) is not int or not 1 <= x <= MAX_SIDE for x in (metadata.height, metadata.width)) or
                     type(metadata.speed) not in (int, float) or not .5 <= metadata.speed <= LEGACY_MAX_SPEED or
                     type(metadata.display_fps) is not int or not 1 <= metadata.display_fps <= MAX_DISPLAY_FPS or
@@ -127,10 +129,18 @@ class ProjectManager:
                 self.errors.append(str(error))
         return sorted(projects, key=lambda item: item.last_accessed_at, reverse=True)
 
-    def create_project(self, name, automaton_slug, initial_grid, source_description="Exemplu inclus", speed=2.0):
+    def create_project(self, name, automaton_slug, initial_grid, source_description="Exemplu inclus", speed=2.0, *, definition=None):
         from .controller import checked_state, definition_for, MAX_SPEED
         name = valid_name(name)
-        definition = definition_for(automaton_slug)
+        if automaton_slug == "custom":
+            if definition is None:
+                raise ValueError("Definiția automatului personalizat este obligatorie.")
+            automaton_to_dict(definition)
+        else:
+            builtin = definition_for(automaton_slug)
+            if definition is not None and definition != builtin:
+                raise ValueError("Regulile personalizate necesită un proiect personalizat.")
+            definition = builtin
         state = checked_state(definition, initial_grid)
         if type(speed) not in (int, float) or not .5 <= speed <= MAX_SPEED:
             raise ValueError("Viteză invalidă.")
@@ -145,6 +155,7 @@ class ProjectManager:
         now = timestamp()
         metadata = ProjectMetadata(project_id, name, automaton_slug, run_id, now, now, now,
                                    state.height, state.width, speed=float(speed), source_description=source_description)
+        metadata.automaton_name = definition.name
         self.save_run_file(history.directory, metadata)
         _atomic_json(stage / "project.json", asdict(metadata))
         stage.replace(self.project_path(project_id))

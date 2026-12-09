@@ -4,6 +4,7 @@ PREFERENCE_KEYS = {
     "ml_source", "ml_definition", "ml_initial", "ml_train_runs", "ml_train_steps",
     "ml_train_size", "ml_train_epochs", "ml_train_fixed_seed", "ml_train_seed", "ml_train_device",
     "ml_checkpoint", "ml_steps", "ml_count_state", "ml_target",
+    "ml_query_step", "ml_matrix_query_step", "ml_query_show_matrices",
 }
 
 
