@@ -19,7 +19,10 @@ istoricul și opțiunile experimentului se păstrează la navigare.
 Pagina experimentului permite generarea datelor, antrenarea și evaluarea
 direct din UI, pentru automatul proiectului sau pentru o definiție JSON nouă.
 Poți alege numărul simulărilor inițiale, pașii per simulare, dimensiunea matricelor
-și epocile. Comparația păstrează fiecare generație, cu navigare pas cu pas,
+și epocile. În lista **Dispozitiv de antrenare**, **Automat** folosește un GPU
+compatibil când este disponibil și CPU în celelalte cazuri. Pe Mac cu Apple
+Silicon poți selecta direct **GPU Apple Silicon (MPS)**.
+Comparația păstrează fiecare generație, cu navigare pas cu pas,
 erori pe celule și răspunsuri pentru starea după N pași, stabilizare, apariția
 unei configurații, numărul celulelor X și cicluri. Rezultatele CNN sunt predicții;
 simulatorul oferă referința exactă. Introducerea în limbaj natural rămâne pentru

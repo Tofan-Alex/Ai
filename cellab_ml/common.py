@@ -14,6 +14,7 @@ from cellab import BinaryCodec, BinaryState, automaton_to_dict, load_automaton
 ROOT = Path(__file__).resolve().parents[1]
 AUTOMATA = ("game_of_life", "brians_brain", "forest_fire")
 SPLITS = ("train", "validation", "test")
+DEVICE_CHOICES = ("auto", "mps", "cuda", "cpu")
 
 
 def configure_console():

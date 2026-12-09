@@ -10,6 +10,9 @@ from .controller import ROOT, checked_state
 from .presentation import label, legend_html, matrix_html
 
 
+DEVICE_LABELS = {"auto": "Automat", "mps": "GPU Apple Silicon (MPS)", "cuda": "GPU NVIDIA (CUDA)", "cpu": "CPU"}
+
+
 def _experiment_source(st, experiment):
     source = st.radio("Automatul pentru experiment", ["Automatul proiectului", "Automat nou (JSON)"],
                       horizontal=True, key="ml_source")
@@ -31,7 +34,7 @@ def _experiment_source(st, experiment):
 
 
 def _training_panel(st, definition, running):
-    from cellab_ml.common import fingerprint
+    from cellab_ml.common import DEVICE_CHOICES, fingerprint
 
     with st.expander("Generează date și antrenează un model"):
         st.caption("Fiecare exemplu este o pereche generația t → t+1, calculată de simulatorul exact. "
@@ -47,7 +50,9 @@ def _training_panel(st, definition, running):
             columns = st.columns(3)
             epochs = columns[0].number_input("Epoci de antrenare", 1, 200, key="ml_train_epochs")
             seed = columns[1].number_input("Seed pentru experiment", 0, 2**31 - 1, key="ml_train_seed")
-            device = columns[2].selectbox("Dispozitiv de antrenare", ["cpu", "auto", "cuda"], key="ml_train_device")
+            device = columns[2].selectbox("Dispozitiv de antrenare", DEVICE_CHOICES,
+                                          format_func=DEVICE_LABELS.__getitem__, key="ml_train_device",
+                                          help="Automat alege CUDA sau MPS când sunt disponibile și CPU în celelalte cazuri.")
             st.caption("Numărul maxim de tranziții este simulări × pași. "
                        "Generarea unei simulări se oprește la prima stare repetată; numărul efectiv poate fi mai mic.")
             submitted = st.button("Generează, antrenează și evaluează", key="ml_train_submit", disabled=running)
@@ -74,8 +79,12 @@ def _training_panel(st, definition, running):
                 st.session_state.pop("ml_result", None)
         result = st.session_state.get("ml_training_result")
         if result is not None and result["fingerprint"] == fingerprint(definition):
-            st.success(f"Model salvat. Dataset: {result['samples']} tranziții; "
-                       f"epoca selectată: {result['training']['best_epoch']}.")
+            training = result["training"]
+            used_device = DEVICE_LABELS.get(training.get("device"))
+            status = f"Model salvat. Dataset: {result['samples']} tranziții; epoca selectată: {training['best_epoch']}."
+            if used_device:
+                status += f" Antrenat pe {used_device}."
+            st.success(status)
             st.write({"Exemple pe partiții": result["split_samples"]})
             scores = result["evaluation"]["one_step"]["cnn"]
             st.write(f"Test independent · celule corecte: {scores['cell_accuracy']:.2%} · "

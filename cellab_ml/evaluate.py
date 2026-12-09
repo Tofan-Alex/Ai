@@ -9,7 +9,8 @@ from pathlib import Path
 import numpy as np
 
 from cellab import Simulator, BinaryCodec
-from .common import AUTOMATA, ROOT, configure_console, definition_for, file_hash, fresh_directory, to_array, to_state, write_json
+from .common import (AUTOMATA, DEVICE_CHOICES, ROOT, configure_console, definition_for,
+                     file_hash, fresh_directory, to_array, to_state, write_json)
 from .data import load_manifest, load_split, torch_loader
 from .metrics import Metrics
 
@@ -152,7 +153,7 @@ def main(argv=None):
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--rollout-steps", nargs="+", type=int, default=[1, 5, 10, 20])
     parser.add_argument("--rollout-runs", type=int, default=100)
-    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument("--device", choices=DEVICE_CHOICES, default="auto")
     parser.add_argument("--threads", type=int, default=2)
     args = parser.parse_args(argv)
     try:

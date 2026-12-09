@@ -7,7 +7,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from cellab import automaton_from_dict
-from .common import fingerprint, to_array, to_state
+from .common import DEVICE_CHOICES, fingerprint, to_array, to_state
 
 
 class TransitionCNN(nn.Module):
@@ -39,11 +39,19 @@ class TransitionCNN(nn.Module):
 
 
 def choose_device(name="auto"):
-    if name not in ("auto", "cpu", "cuda"):
-        raise ValueError("Dispozitivul trebuie să fie auto, cpu sau cuda.")
+    if name not in DEVICE_CHOICES:
+        raise ValueError(f"Dispozitive acceptate: {', '.join(DEVICE_CHOICES)}.")
+    if name == "auto":
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
     if name == "cuda" and not torch.cuda.is_available():
         raise ValueError("CUDA nu este disponibilă; folosește --device cpu.")
-    return torch.device("cuda" if name == "auto" and torch.cuda.is_available() else "cpu" if name == "auto" else name)
+    if name == "mps" and not torch.backends.mps.is_available():
+        raise ValueError("PyTorch nu poate accesa un GPU Metal prin MPS în acest mediu. Alege Automat sau CPU.")
+    return torch.device(name)
 
 
 def load_model(path, expected_definition=None, device="cpu"):

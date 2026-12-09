@@ -7,6 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -105,6 +106,21 @@ class MetricTests(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("torch"), "Instalează requirements-ml.txt pentru testele NN.")
 class NetworkTests(unittest.TestCase):
+    def test_auto_selects_cuda_then_mps_then_cpu(self):
+        from cellab_ml.model import choose_device
+
+        with patch("torch.cuda.is_available", return_value=False) as cuda, \
+                patch("torch.backends.mps.is_available", return_value=False) as mps:
+            self.assertEqual(choose_device().type, "cpu")
+            with self.assertRaisesRegex(ValueError, "GPU Metal"):
+                choose_device("mps")
+            mps.return_value = True
+            self.assertEqual(choose_device().type, "mps")
+            self.assertEqual(choose_device("mps").type, "mps")
+            self.assertEqual(choose_device("cpu").type, "cpu")
+            cuda.return_value = True
+            self.assertEqual(choose_device().type, "cuda")
+
     def test_padding_matches_fixed_outside_state_and_wrap_geometry(self):
         import torch
         from dataclasses import replace

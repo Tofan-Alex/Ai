@@ -144,6 +144,7 @@ class WorkflowTests(unittest.TestCase):
             existing.parent.mkdir(parents=True)
             existing.write_bytes(b"preserved")
             result = train_automaton(definition, root, runs=6, steps=2, size=4, epochs=1,
+                                     device="cpu",
                                      progress=lambda phase, fraction, message: events.append((phase, fraction)))
             model, _ = load_model(result["checkpoint"], definition)
             self.assertEqual(model.classes, 4)
@@ -156,6 +157,23 @@ class WorkflowTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Moore"):
                 train_automaton(custom_definition(radius=2), root / "invalid")
             self.assertFalse((root / "invalid").exists())
+
+    def test_mps_trains_and_evaluates_on_apple_gpu(self):
+        import torch
+        from cellab_ml.model import load_model
+        from cellab_ml.workflow import train_automaton
+
+        if not torch.backends.mps.is_available():
+            self.skipTest("GPU Metal indisponibil în acest mediu.")
+        with tempfile.TemporaryDirectory() as temporary, redirect_stdout(StringIO()):
+            root = Path(temporary)
+            for definition in (definition_for("game_of_life"), custom_definition()):
+                with self.subTest(automaton=definition.name):
+                    result = train_automaton(definition, root, runs=6, steps=2, size=4, epochs=1, device="mps")
+                    self.assertEqual(result["training"]["device"], "mps")
+                    self.assertGreater(result["evaluation"]["test_pairs"], 0)
+                    model, _ = load_model(result["checkpoint"], definition)
+                    self.assertEqual(next(model.parameters()).device.type, "cpu")
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .common import configure_console, file_hash, fresh_directory, write_json
+from .common import DEVICE_CHOICES, configure_console, file_hash, fresh_directory, write_json
 from .data import load_manifest, load_split, torch_loader
 from .metrics import Metrics
 
@@ -44,16 +44,16 @@ def train(dataset, output, epochs=20, batch_size=64, learning_rate=.001, hidden=
             or not np.isfinite(learning_rate) or learning_rate <= 0 or seed < 0
             or class_weights not in ("balanced", "none")):
         raise ValueError("Parametri de antrenare invalizi; valorile numerice trebuie să fie pozitive.")
+    device = choose_device(device)
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.set_num_threads(threads)
     torch.use_deterministic_algorithms(True)
-    if torch.cuda.is_available():
+    if device.type == "cuda":
         torch.cuda.manual_seed_all(seed)
         torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True
-    device = choose_device(device)
     manifest, definition = load_manifest(dataset)
     training = load_split(dataset, "train", manifest)
     validation = load_split(dataset, "validation", manifest)
@@ -128,7 +128,7 @@ def train(dataset, output, epochs=20, batch_size=64, learning_rate=.001, hidden=
     summary = {"best_epoch": best_epoch, "best_validation_loss": best_loss,
                "initial_validation_loss": initial_validation_loss,
                "epochs_completed": len(history), "elapsed_seconds": time.perf_counter() - started,
-               "checkpoint": "best.pt", "test_evaluated": False}
+               "checkpoint": "best.pt", "test_evaluated": False, "device": str(device)}
     write_json(output / "training_summary.json", summary)
     from .plots import training_plot
     training_plot(history, output / "training.png")
@@ -146,7 +146,7 @@ def main(argv=None):
     parser.add_argument("--hidden", type=int, default=32)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--patience", type=int, default=5)
-    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument("--device", choices=DEVICE_CHOICES, default="auto")
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--class-weights", choices=("balanced", "none"), default="balanced")
     args = parser.parse_args(argv)

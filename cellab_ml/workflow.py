@@ -8,7 +8,7 @@ from .common import fingerprint
 
 
 def train_automaton(definition, root, *, runs=60, steps=15, size=16, epochs=8,
-                    seed=42, device="cpu", progress=None):
+                    seed=42, device="auto", progress=None):
     """Fiecare apel creează artefacte noi; modelele existente rămân intacte.
 
     Callbackul primește (fază, fracție, mesaj). Poate actualiza UI fără ca
@@ -28,6 +28,9 @@ def train_automaton(definition, root, *, runs=60, steps=15, size=16, epochs=8,
     from .generate import generate_dataset
     from .train import train
     from .evaluate import evaluate
+    from .model import choose_device
+
+    device = choose_device(device).type
 
     def report(phase, fraction, message):
         if progress is not None:
@@ -41,7 +44,7 @@ def train_automaton(definition, root, *, runs=60, steps=15, size=16, epochs=8,
                                 progress=lambda done, total: report("dataset", done / total,
                                     f"Simulări generate: {done}/{total}"))
     samples = sum(info["samples"] for info in manifest["splits"].values())
-    report("training", 0, f"Dataset: {samples} tranziții. Încep antrenarea…")
+    report("training", 0, f"Dataset: {samples} tranziții. Încep antrenarea pe {device.upper()}…")
     summary = train(dataset, output, epochs=epochs, batch_size=32, seed=seed, device=device,
                     progress=lambda row, total: report("training", row["epoch"] / total,
                         f"Epoca {row['epoch']}/{total} · acuratețe validation: {row['validation_cell_accuracy']:.2%}"))

@@ -40,6 +40,21 @@ class MLPanelTests(unittest.TestCase):
         self.assertFalse(self.app.exception)
         self.assertTrue(self.app.info)
 
+    @unittest.skipUnless(importlib.util.find_spec("torch") and importlib.util.find_spec("matplotlib"),
+                         "Instalează dependențele ML pentru antrenarea din UI.")
+    def test_mps_is_selectable_and_unavailable_gpu_is_reported_before_generating_data(self):
+        self.app.run()
+        self.app.checkbox(key="ml_enabled").check().run()
+        device = self.app.selectbox(key="ml_train_device")
+        self.assertEqual(device.value, "auto")
+        self.assertIn("GPU Apple Silicon (MPS)", device.options)
+        with patch("torch.backends.mps.is_available", return_value=False):
+            device.set_value("mps")
+            self.app.button(key="ml_train_submit").click().run()
+        self.assertFalse(self.app.exception)
+        self.assertIn("GPU Metal", self.app.error[0].value)
+        self.assertFalse((self.root / "datasets").exists())
+
     @unittest.skipUnless(importlib.util.find_spec("torch"), "Instalează PyTorch pentru comparația NN.")
     def test_comparison_preserves_project_and_rejects_incompatible_model(self):
         import torch
@@ -91,6 +106,7 @@ class MLPanelTests(unittest.TestCase):
         self.app.number_input(key="ml_train_steps").set_value(3)
         self.app.number_input(key="ml_train_size").set_value(4)
         self.app.number_input(key="ml_train_epochs").set_value(1)
+        self.app.selectbox(key="ml_train_device").set_value("cpu")
         original = self.lab.active.displayed
         history_length = len(self.lab.active.history)
         submit = next(button for button in self.app.button if button.label == "Generează, antrenează și evaluează")

@@ -25,9 +25,22 @@ python -m venv .venv
 
 Pentru GPU NVIDIA folosește comanda potrivită din
 [selectorul oficial PyTorch](https://pytorch.org/get-started/locally/), apoi
-instalează `requirements-ml.txt`. `--device auto` alege CUDA când este disponibilă;
-`--device cpu` forțează procesorul. Un pachet PyTorch CPU nu poate utiliza CUDA.
-Testarea acestei implementări s-a făcut pe CPU.
+instalează `requirements-ml.txt`. `--device cuda` selectează GPU-ul NVIDIA,
+iar `--device cpu` selectează procesorul.
+
+### macOS pe Apple Silicon
+
+Din mediul virtual cu Python nativ ARM64, instalează dependențele și pornește aplicația.
+
+```bash
+python -m pip install -r requirements-ml.txt
+python -m streamlit run streamlit_app.py
+```
+
+În **Experiment NN**, selectează **GPU Apple Silicon (MPS)** sau lasă opțiunea
+implicită **Automat**. Comenzile `cellab_ml.train` și `cellab_ml.evaluate`
+acceptă `--device mps`. Opțiunea `--device auto` încearcă, în ordine, CUDA,
+MPS și CPU.
 
 ## 2. Generează datasetul
 
