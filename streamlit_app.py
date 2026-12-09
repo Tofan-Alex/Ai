@@ -4,11 +4,14 @@ from html import escape
 
 import streamlit as st
 
-from cellab_ui.controller import AUTOMATA, MAX_SIDE, ROOT, LabSession, definition_for, example_grid, random_grid
-from cellab_ui.presentation import label, legend_html, matrix_html, rule_descriptions, stats_html
+from cellab_ui.controller import AUTOMATA, MAX_SIDE, MAX_SPEED, MAX_DISPLAY_FPS, ROOT, LabSession, definition_for, example_grid, random_grid
+from cellab_ui.presentation import label, legend_html, rule_descriptions, stats_html
+from cellab_ui.canvas import render_matrix
 from cellab_ui.editor import render_editor
+from cellab_ui.experiment_page import open_experiment, render_experiment_page
 
-st.set_page_config(page_title="CelLab · Automate celulare", page_icon="🟩", layout="wide")
+st.set_page_config(page_title="CelLab · Experiment NN" if st.session_state.get("active_screen") == "experiment"
+                   else "CelLab · Automate celulare", page_icon="🟩", layout="wide")
 st.markdown(f"<style>{(ROOT / 'cellab_ui' / 'style.css').read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
 
 if "lab" in st.session_state and not isinstance(st.session_state.lab, LabSession):
@@ -40,6 +43,12 @@ def toggle_running():
 
 def change_speed(key):
     action(lab.active.set_speed, st.session_state[key])
+    if lab.active.running:
+        st.session_state.refresh_scheduler = True
+
+
+def change_display_fps(key):
+    action(lab.active.set_display_fps, st.session_state[key])
     if lab.active.running:
         st.session_state.refresh_scheduler = True
 
@@ -160,17 +169,30 @@ with st.sidebar:
 experiment = lab.active
 slug = experiment.slug
 scope = experiment.project_id
-st.subheader(experiment.metadata.name)
 if notice := st.session_state.pop("project_notice", None):
     st.info(notice)
 if experiment.cleanup_warning:
     st.warning(experiment.cleanup_warning)
 
+if st.session_state.get("active_screen") == "experiment":
+    if error := st.session_state.pop("ui_error", None):
+        st.error(f"Operația nu a putut fi încheiată: {error}")
+    render_experiment_page(experiment)
+    st.stop()
+
+heading, experiment_link = st.columns([3, 1], vertical_alignment="center")
+heading.subheader(experiment.metadata.name)
+experiment_link.button("Experiment NN", icon=":material/science:", key="open_experiment",
+                       on_click=action, args=(open_experiment, experiment), width="stretch")
+
 # Rehidratează explicit cheile: Streamlit elimină widgeturile automatelor ascunse.
 prefix = f"{scope}_{experiment.metadata.active_run}_{experiment.revision}"
 speed_key = f"{prefix}_speed"
-if speed_key not in st.session_state:
-    st.session_state[speed_key] = experiment.speed
+if experiment.speed > MAX_SPEED:
+    experiment.set_speed(MAX_SPEED)
+st.session_state[speed_key] = min(st.session_state.get(speed_key, experiment.speed), MAX_SPEED)
+fps_key = f"{prefix}_display_fps"
+st.session_state.setdefault(fps_key, experiment.display_fps)
 
 with st.sidebar:
     st.markdown("### Configurație inițială")
@@ -237,7 +259,7 @@ if st.session_state.pop("config_success", False):
 first_draw = [True]
 
 
-@st.fragment(run_every=1 / experiment.speed if experiment.running else None)
+@st.fragment(run_every=1 / min(experiment.speed, experiment.display_fps) if experiment.running else None)
 def simulation_panel():
     if st.session_state.pop("refresh_scheduler", False):
         st.rerun()
@@ -263,16 +285,18 @@ def simulation_panel():
             '<div class="matrix-header"><span class="matrix-heading">Matricea simulării</span>'
             f'<div class="matrix-meta"><span>Pasul {experiment.cursor}</span><span>{state.height} × {state.width}</span>'
             f'<span class="pill">{escape(experiment.status)}</span></div></div>'
-            + legend_html(experiment.definition) + matrix_html(state, experiment.definition, experiment.cursor),
+            + legend_html(experiment.definition),
             unsafe_allow_html=True,
         )
+        render_matrix(state, experiment.definition, experiment.cursor, key=f'{prefix}_canvas')
         controls = st.columns(4)
         controls[0].button("Pauză" if experiment.running else "Pornește", icon=":material/pause:" if experiment.running else ":material/play_arrow:", type="primary", on_click=toggle_running, disabled=not experiment.running and not experiment.can_forward, use_container_width=True)
         controls[1].button("Pas înapoi", icon=":material/skip_previous:", on_click=action, args=(experiment.seek, max(0, experiment.cursor - 1)), disabled=experiment.running or experiment.cursor == 0, use_container_width=True)
         controls[2].button("Pas înainte", icon=":material/skip_next:", on_click=action, args=(experiment.forward,), disabled=experiment.running or not experiment.can_forward, use_container_width=True)
         controls[3].button("Resetare", icon=":material/restart_alt:", on_click=action, args=(experiment.reset,), use_container_width=True)
 
-        st.slider("Viteză (pași/s)", .5, 6.0, step=.5, key=f"{prefix}_speed", on_change=change_speed, args=(f"{prefix}_speed",))
+        st.slider("Viteză (pași/s)", .5, MAX_SPEED, step=.5, key=speed_key, on_change=change_speed, args=(speed_key,))
+        st.slider("Afișare (cadre/s)", 1, MAX_DISPLAY_FPS, key=fps_key, on_change=change_display_fps, args=(fps_key,))
 
         # Setează cursorul înainte de instanțierea sliderului, niciodată după.
         history_key = f"{prefix}_history"

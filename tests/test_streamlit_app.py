@@ -69,6 +69,42 @@ class StreamlitTests(unittest.TestCase):
         self.assertEqual(self.lab.active_id, original)
         self.assertEqual(len(list(self.lab.directory.joinpath(".trash").iterdir())), 1)
 
+    def test_experiment_opens_separate_screen_and_returns_to_same_simulation(self):
+        self.assertFalse(any(widget.key == "ml_enabled" for widget in self.app.checkbox))
+        self.button("Pas înainte").click().run()
+        self.button("Pas înainte").click().run()
+        self.button("Pas înapoi").click().run()
+        initial = self.lab.active.displayed
+        cursor, latest = self.lab.active.cursor, self.lab.active.latest
+        self.button("Pornește").click().run()
+        self.assertTrue(self.lab.active.running)
+        self.app.button(key="open_experiment").click().run()
+        self.assertFalse(self.app.exception)
+        self.assertFalse(self.lab.active.running)
+        self.assertEqual(self.app.title[0].value, "Experiment NN")
+        self.assertFalse(any(button.label == "Pornește" for button in self.app.button))
+        self.assertFalse(any(field.label == "Sursă" for field in self.app.radio))
+        self.assertFalse(any(widget.key == "ml_enabled" for widget in self.app.checkbox))
+        self.assertEqual(initial, self.lab.active.displayed)
+        self.assertEqual((cursor, latest), (self.lab.active.cursor, self.lab.active.latest))
+        if importlib.util.find_spec("torch"):
+            self.app.number_input(key="ml_train_runs").set_value(12).run()
+            self.app.radio(key="ml_source").set_value("Automat nou (JSON)").run()
+            definition_text = self.app.text_area(key="ml_definition").value
+        self.app.button(key="back_to_simulator").click().run()
+        self.assertFalse(self.app.exception)
+        self.assertFalse(self.app.title)
+        self.assertFalse(any(button.key == "ml_compare" for button in self.app.button))
+        self.assertFalse(self.lab.active.running)
+        self.assertEqual(initial, self.lab.active.displayed)
+        self.assertEqual((cursor, latest), (self.lab.active.cursor, self.lab.active.latest))
+        self.app.button(key="open_experiment").click().run()
+        self.assertFalse(self.app.exception)
+        if importlib.util.find_spec("torch"):
+            self.assertEqual(self.app.number_input(key="ml_train_runs").value, 12)
+            self.assertEqual(self.app.radio(key="ml_source").value, "Automat nou (JSON)")
+            self.assertEqual(self.app.text_area(key="ml_definition").value, definition_text)
+
     def test_refresh_restores_editor_random_controls_and_cursor(self):
         scope = self.scope
         self.app.radio(key=f"{scope}_source").set_value("Editor vizual").run()
@@ -102,11 +138,17 @@ class StreamlitTests(unittest.TestCase):
     def send_editor_grid(self, grid):
         # AppTest nu are încă un widget dedicat componentelor v2. Simulăm mesajul
         # clientului, trecând prin deserializarea și callbackul reale Streamlit.
-        component = self.app.get("bidi_component")[0]
+        component = next(item for item in self.app.get('bidi_component') if '_editor_cells_' in item.proto.id)
         states = self.app._tree.get_widget_states()
         state = states.widgets.add()
         state.id = component.proto.id
-        state.json_value = json.dumps({"grid": grid})
+        draft = self.app.session_state[f'{self.scope}_matrix_draft']
+        codes = self.lab.active.definition.states
+        width = len(grid[0])
+        cells = [[row * width + column, codes.index(value)]
+                 for row, line in enumerate(grid) for column, value in enumerate(line)
+                 if value != draft['grid'][row][column]]
+        state.json_value = json.dumps({'changes': {'revision': draft['revision'], 'sequence': 1, 'cells': cells}})
         self.app._run(states)
         self.assertFalse(self.app.exception)
 
@@ -204,6 +246,17 @@ class StreamlitTests(unittest.TestCase):
         self.button("Aplică configurația").click().run()
         self.assertEqual(self.lab.active.latest, 0)
         self.assertEqual(self.lab.active.displayed.height, 10)
+        self.assertFalse(self.app.exception)
+
+    def test_high_speed_and_independent_display_controls(self):
+        speed = next(slider for slider in self.app.slider if slider.label.startswith('Viteză'))
+        self.assertEqual(speed.proto.max, 50)
+        speed.set_value(50.0).run()
+        next(slider for slider in self.app.slider if slider.label.startswith('Afișare')).set_value(5).run()
+        self.assertEqual((self.lab.active.speed, self.lab.active.display_fps), (50, 5))
+        self.assertEqual(self.lab.active.latest, 0)
+        self.restart_app()
+        self.assertEqual((self.lab.active.speed, self.lab.active.display_fps), (50, 5))
         self.assertFalse(self.app.exception)
 
     def test_random_game_of_life_continues_past_9_and_23_without_limit(self):

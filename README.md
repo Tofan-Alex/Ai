@@ -1,13 +1,37 @@
 # CelLab
 
-Simulator generic de automate celulare — proiect AI, Deliverable 2.
+Simulator generic de automate celulare — proiect AI, Deliverable 2 și 3.
+
+## Deliverable 3: experiment cu rețele neuronale
+
+Pachetul `cellab_ml` generează dataseturi de tranziții pentru cele trei automate,
+antrenează câte o CNN locală și evaluează predicția unui pas și evoluția repetată.
+Include separare train/validation/test pe simulări, metrici pe clase, comparații
+simple, grafice și raport. În Streamlit, **Experiment NN** compară predicțiile
+cu simulatorul exact. Dependențele ML sunt opționale, în `requirements-ml.txt`.
+
+Comenzile complete pentru instalare, generare, antrenare, evaluare și predare:
+**[Ghid Deliverable 3](docs/DELIVERABLE3.md)**.
+
+Butonul **Experiment NN** din ecranul simulatorului deschide o pagină separată,
+cu întoarcere prin **Înapoi la simulator**. Simularea intră în pauză, iar matricea,
+istoricul și opțiunile experimentului se păstrează la navigare.
+Pagina experimentului permite generarea datelor, antrenarea și evaluarea
+direct din UI, pentru automatul proiectului sau pentru o definiție JSON nouă.
+Poți alege numărul simulărilor inițiale, pașii per simulare, dimensiunea matricelor
+și epocile. Comparația păstrează fiecare generație, cu navigare pas cu pas,
+erori pe celule și răspunsuri pentru starea după N pași, stabilizare, apariția
+unei configurații, numărul celulelor X și cicluri. Rezultatele CNN sunt predicții;
+simulatorul oferă referința exactă. Introducerea în limbaj natural rămâne pentru
+etapa următoare. Generatorul acceptă definițiile suportate de motor; CNN-ul
+acceptă momentan vecinătate Moore de rază 1.
 
 ## Interfață Streamlit
 
 CelLab include o interfață în română pentru **Game of Life**, **Brian’s Brain** și
 **Forest Fire**, cu matrice colorată, rulare automată, control pas cu pas și istoric.
-Motorul și demonstrația în terminal folosesc în continuare numai biblioteca
-standard. Interfața necesită și dependențele din `requirements.txt`.
+Motorul folosește NumPy pentru calcul vectorizat. Dependențele motorului și ale
+interfeței sunt declarate în `requirements.txt`.
 
 Instalare pe Windows, din directorul proiectului:
 
@@ -39,11 +63,15 @@ se pot derula în editor. Ciorna se păstrează separat pentru fiecare proiect,
 inclusiv când schimbi sursa. Modificarea controalelor de configurare
 nu înlocuiește matricea până la apăsarea **Aplică configurația**. Configurațiile
 invalide nu înlocuiesc experimentul curent. Sunt acceptate matrici de maximum
-`100 × 100`. Încărcarea JSON a fost înlocuită de editorul vizual.
+`500 × 500`. Încărcarea JSON a fost înlocuită de editorul vizual.
 
-- **Pornește / Pauză** animează generațiile la viteza aleasă, între 0,5 și 6
-  pași/s. Viteza efectivă depinde și de durata calculului și a randării; un tick
-  întârziat nu sare peste generații.
+- **Pornește / Pauză** calculează generațiile la viteza cerută, între 0,5 și
+  50 pași/s. **Afișare (cadre/s)** controlează separat actualizarea vizuală,
+  între 1 și 30 cadre/s (implicit 10). Un cadru poate calcula mai multe generații;
+  toate sunt păstrate în istoric. Lotul de calcul are un buget de aproximativ
+  40 ms, verificat după fiecare pas, pentru ca comenzile să rămână accesibile.
+  Viteza efectivă depinde de calcul, disc și browser; valorile controalelor sunt
+  ținte, nu garanții. Întârzierile mari nu produc recuperări nelimitate în buclă.
 - **Pas înainte** execută exact o tranziție în pauză; **Pas înapoi** afișează
   generația anterioară. În timpul animației, butoanele de pas sunt dezactivate.
 - **Istoric** navighează numai între generațiile calculate și pune animația
@@ -77,7 +105,7 @@ projects/<proiect-uuid>/runs/<rulare-uuid>/
 
 UI-ul utilizează `DurableHistory`, compatibil cu loturile binare v2 și cu buffer
 de 32 de matrice. Fiecare generație nouă este confirmată pe disc înainte de a fi
-afișată, printr-un jurnal atomic `pending.bin`, reutilizat pentru lotul curent.
+afișată, printr-un jurnal incremental `pending.bin`, reutilizat pentru lotul curent.
 Astfel nu se creează câte o pereche de fișiere pentru fiecare generație.
 La reluare, jurnalul este verificat și integrat în istoricul binar; metadatele
 cursorului sunt reconciliate cu generațiile existente. Definiția automatului
@@ -88,10 +116,13 @@ Istoricele vechi din `experiments/ui/` rămân pe disc; nu sunt importate automa
 Fișierele interfeței sunt `streamlit_app.py`, `cellab_ui/controller.py`,
 `cellab_ui/presentation.py`, `cellab_ui/editor.py`, `cellab_ui/editor.js`,
 `cellab_ui/style.css` și `.streamlit/config.toml`.
-Randarea SVG păstrează celule pătrate inclusiv pentru matrici dreptunghiulare.
-Editorul folosește o componentă Streamlit bidirecțională (necesită Streamlit 1.66+),
-cu celule colorate clicabile și accesibile din tastatură. Celelalte controale sunt
-native Streamlit; animația folosește un fragment
+Matricea și editorul sunt randate prin Canvas, cu celule pătrate inclusiv pentru
+matrici dreptunghiulare. Către browser se trimit codurile numerice compacte și
+paleta, fără SVG pe fiecare cadru. Editorul folosește o componentă Streamlit
+bidirecțională (necesită Streamlit 1.66+), acceptă desenare prin tragere și
+tastatura (săgeți, Spațiu/Enter) și transmite doar celulele modificate într-o tușă.
+Confirmările numerotate păstrează editările noi când un răspuns întârzie.
+Celelalte controale sunt native Streamlit; animația folosește un fragment
 temporizat, fără bucle blocante. Mecanismul urmează documentația oficială
 [Streamlit fragments](https://docs.streamlit.io/develop/concepts/architecture/fragments).
 
@@ -143,7 +174,7 @@ Ai/
 └── README.md
 ```
 
-Proiectul folosește biblioteca standard Python și necesită Python 3.10+.
+Proiectul necesită Python 3.10+ și NumPy; interfața necesită și Streamlit.
 Sunt implementate modelele de date, configurațiile, validarea și încărcarea
 definițiilor JSON, precum și motorul generic de simulare.
 Istoricul opțional salvează matricele în loturi, detectează cicluri și permite
@@ -379,7 +410,7 @@ python3 -m unittest discover -s tests -v
 
 Testele verifică încărcarea celor trei automate, conversia în modele
 imutabile, ordinea regulilor, marginile fixe și periodice, condițiile de
-vecinătate, definițiile invalide și erorile de citire. Nu necesită pachete externe.
+vecinătate, definițiile invalide și erorile de citire. Motorul necesită NumPy.
 
 Testele motorului compară generații concrete pentru cele trei automate și
 verifică blinker-ul, un bloc stabil și deplasarea unui glider. Sunt testate
@@ -579,7 +610,25 @@ După conversie, `--resume`, `--replay` și accesul la orice generație se folos
 pe directorul nou. Fișierele JSONL originale rămân intacte. Conversia se face
 o singură dată; rularea și salvarea ulterioară folosesc exclusiv stări binare.
 
-## Etapa următoare
+## Performanță
 
-Generarea aleatoare a matricelor și o interfață grafică pentru configurare,
-rulare și navigarea istoricului pot fi construite peste componentele existente.
+Motorul citește payload-ul binar prin `numpy.frombuffer`, numără vecinii prin
+sume de dreptunghiuri și aplică regulile prin măști booleene. Regulile sunt
+grupate după starea sursă, condițiile mici sunt precalculate, iar bufferele de
+lucru sunt reutilizate. Ieșirile rămân bytes imutabili, independenți de buffere.
+Sunt numărate doar stările cerute de regulile accesibile.
+
+Pentru măsurători reproductibile, din rădăcina proiectului:
+
+```powershell
+.\.venv\Scripts\python -m benchmarks.performance
+# Opțional: comparație cu o revizie Git care conține motorul anterior.
+.\.venv\Scripts\python -m benchmarks.performance --compare-revision REVIZIE
+```
+
+Pe sistemul de dezvoltare, pentru Game of Life la `100 × 100`, motorul anterior
+a necesitat aproximativ 28,6 ms/generație, iar cel vectorizat 0,18 ms/generație
+(circa 160×). Payload-ul vizual a scăzut de la aproximativ 183 KiB la 13 KiB.
+Cu istoricul durabil și fsync pentru fiecare generație, calculul și salvarea au
+necesitat aproximativ 1,7 ms/generație. Aceste măsurători nu includ randarea în
+browser și depind de sistem; scriptul compară și rezultatele celor două motoare.

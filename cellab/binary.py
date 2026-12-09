@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from struct import iter_unpack
 
+import numpy as np
+
 from .models import AutomatonDefinition
 
 
@@ -104,7 +106,8 @@ class BinaryCodec:
             raise InvalidWorldState("Se așteaptă o BinaryState.")
         if state.cell_width != self.cell_width:
             raise InvalidWorldState("Numărul de bytes/celulă nu corespunde definiției automatului.")
-        if any(value >= len(self.automaton.states) for value in state.iter_ids()):
+        values = np.frombuffer(state.data, dtype=f'<u{state.cell_width}')
+        if np.any(values >= len(self.automaton.states)):
             raise InvalidWorldState("Payload-ul binar conține un cod de stare necunoscut.")
 
     def decode(self, state: BinaryState) -> Grid:

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from cellab import BinaryCodec, Simulator
-from cellab_ui.controller import Experiment, LabSession, definition_for, example_grid, random_grid
+from cellab_ui.controller import MAX_SIDE, Experiment, LabSession, definition_for, example_grid, random_grid
 from cellab_ui.presentation import matrix_svg, rule_descriptions
 
 
@@ -171,7 +171,7 @@ class ControllerTests(unittest.TestCase):
         experiment = self.experiment
         experiment.forward()
         simulator = experiment.simulator
-        for grid in ([], [["ALIEN"]], [["ALIVE"], ["DEAD", "ALIVE"]], [["DEAD"] * 101]):
+        for grid in ([], [["ALIEN"]], [["ALIVE"], ["DEAD", "ALIVE"]], [["DEAD"] * (MAX_SIDE + 1)]):
             with self.subTest(grid=repr(grid)[:40]):
                 with self.assertRaises(ValueError):
                     experiment.replace(grid, "invalid")
@@ -223,7 +223,7 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             random_grid("forest_fire", 20, 20, 42, .9, .2)
         with self.assertRaises(ValueError):
-            random_grid("game_of_life", 101, 10, 42)
+            random_grid("game_of_life", MAX_SIDE + 1, 10, 42)
         with self.assertRaises(ValueError):
             example_grid("game_of_life", 3, 3)
 

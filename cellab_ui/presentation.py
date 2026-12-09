@@ -1,7 +1,10 @@
 """Randare SVG, palete și explicații derivate din definițiile încărcate."""
 
 import base64
+import colorsys
+import hashlib
 from html import escape
+from functools import lru_cache
 
 STATES = {
     "DEAD": ("Moartă", "#D7DEE4"),
@@ -20,7 +23,12 @@ def label(state):
 
 
 def color(state):
-    return STATES.get(state, (state, "#71869A"))[1]
+    if state in STATES:
+        return STATES[state][1]
+    # Custom automata need stable colors in Canvas, SVG and exported plots.
+    hue = int.from_bytes(hashlib.sha256(state.encode("utf-8")).digest()[:4], "big") / 2**32
+    rgb = colorsys.hls_to_rgb(hue, .52, .6)
+    return "#" + "".join(f"{round(channel * 255):02X}" for channel in rgb)
 
 
 def matrix_svg(state, definition):
@@ -53,6 +61,7 @@ def matrix_html(state, definition, generation):
     )
 
 
+@lru_cache(maxsize=32)
 def legend_html(definition):
     return '<div class="legend">' + "".join(
         f'<span><i style="background:{color(state)}"></i>{escape(label(state))}</span>'

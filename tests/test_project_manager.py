@@ -181,7 +181,7 @@ os._exit(0)
         directory = Path(self.temp.name) / "journal_failure"
         history = DurableHistory(directory, definition_for("game_of_life"))
         simulator = Simulator(history.automaton, example_grid("game_of_life"), history)
-        with patch("cellab_ui.durable_history._atomic_write", side_effect=OSError("disc indisponibil")):
+        with patch("cellab_ui.durable_history._append_record", side_effect=OSError("disc indisponibil")):
             with self.assertRaises(OSError):
                 simulator.step_binary()
         recovered = DurableHistory.open(directory)

@@ -14,9 +14,9 @@ projects/
     runs/                         # un singur istoric curent
       <history-uuid>/
         metadata.json             # definiția completă a automatului, format v2
-        run.json                  # cursor, viteză, sursă și datele rulării
+        run.json                  # cursor, viteză, cadre/s, sursă și datele rulării
         chunk_*.bin / chunk_*.idx  # loturi binare v2 confirmate
-        pending.bin               # jurnalul atomic al lotului curent, dacă există
+        pending.bin               # jurnalul incremental al lotului curent, dacă există
   .trash/                         # proiecte șterse din UI, recuperabile
   .creating_<uuid>/               # creare întreruptă; nu este listată ca proiect
 ```
@@ -47,11 +47,17 @@ Navigarea la un cursor anterior în aceeași rulare redă generațiile deja exis
 
 ## Confirmare și recuperare
 
-`DurableHistory` extinde istoricul existent fără modificarea bibliotecii `cellab`
-sau a formatului loturilor v2. După fiecare append publică atomic `pending.bin`:
-antetul `CHUNK_HEADER`, matricele binare ale bufferului și SHA-256 al antetului și
-datelor. Bufferul are cel mult 32 de matrice. Scrierea temporară folosește flush,
-fsync și replace; un pas este confirmat înainte de a fi expus în UI.
+`DurableHistory` păstrează formatul loturilor v2. Jurnalul incremental începe cu
+identificatorul `CLBWAL03`. Fiecare înregistrare conține `CHUNK_HEADER` (generația
+absolută, count=1, dimensiuni și bytes/celulă), o matrice binară și SHA-256 al
+antetului și payload-ului. Primul record este publicat atomic prin fișier temporar,
+flush, fsync și replace. Următoarele înregistrări se adaugă la sfârșit, cu flush și
+fsync pentru fiecare generație, fără rescrierea prefixului. Bufferul are cel mult
+32 de matrice. Pasul este confirmat înainte de actualizarea simulatorului și UI.
+
+La o eroare de append se încearcă retragerea cozii prin truncate și fsync;
+obiectul este marcat inutilizabil pentru alte scrieri și trebuie redeschis.
+Închiderea sa nu poate confirma din greșeală bufferul cu pasul eșuat.
 
 Când bufferul se umple, istoricul publică lotul v2, apoi indexul, și elimină
 jurnalul. Dacă oprirea intervine între acestea, la reluare:
@@ -60,18 +66,24 @@ jurnalul. Dacă oprirea intervine între acestea, la reluare:
 - un `.bin` fără index nu este tratat ca lot confirmat;
 - jurnalul valid recuperează matricele încă neincluse într-un lot;
 - matricele din jurnal deja confirmate sunt verificate, fără duplicare;
-- jurnalul corupt produce o eroare explicită și nu este eliminat automat.
+- o coadă finală incompletă după cel puțin un record valid este ignorată;
+- un record complet cu checksum invalid produce o eroare explicită;
+- jurnalele atomice vechi (lot întreg + SHA-256) sunt în continuare acceptate.
 
 Numărul de perechi de fișiere crește cu numărul de loturi, nu cu fiecare pas
-automat. Pauza/navigarea pot confirma și loturi incomplete. Jurnalul rescrie cel
-mult un lot la fiecare generație, cu cost dependent de disc și dimensiunea
+automat. Pauza/navigarea pot confirma și loturi incomplete. Jurnalul scrie o
+singură matrice nouă la fiecare generație, cu cost dependent de disc și dimensiunea
 matricei. Nu se promite o latență sub 1 ms sau protecție absolută împotriva
 defecțiunilor hardware. Operațiile de calcul întrerupte înaintea confirmării nu
 sunt considerate generații salvate.
 
-`run.json` se salvează atomic înainte de `project.json`. Istoricul binar rămâne
+În rulare automată, `run.json` se salvează atomic o singură dată pe lot de calcul,
+fără rescrierea configurației/ciornei din `project.json` pentru fiecare generație.
+Comenzile explicite, pauza și oprirea la matrice goală salvează ambele fișiere,
+în ordinea `run.json`, apoi `project.json`. Istoricul binar rămâne
 sursa de adevăr pentru ultima generație. La deschidere, cursorul este limitat la
-intervalul existent, viteza este validată, iar proiectul este pus în pauză.
+intervalul existent, viteza și frecvența afișării sunt validate, iar proiectul este
+pus în pauză. Proiectele vechi fără `display_fps` folosesc implicit 10 cadre/s.
 Definiția automatului vine din `metadata.json`, astfel încât modificarea regulilor
 globale nu schimbă comportamentul unei rulări existente. Persistența mai multor
 fișiere nu este o tranzacție unică; un cursor poate rămâne la ultima valoare

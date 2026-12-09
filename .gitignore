@@ -5,3 +5,5 @@ __pycache__/
 .DS_Store
 experiments/
 projects/
+datasets/
+ml_runs/

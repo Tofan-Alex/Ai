@@ -6,9 +6,11 @@ import json
 import atexit
 import random
 import time
-from collections import Counter
+import math
 from pathlib import Path
 from uuid import uuid4
+
+import numpy as np
 
 from cellab import BinaryCodec, BinaryState, SimulationHistory, Simulator, load_automaton
 
@@ -18,7 +20,11 @@ AUTOMATA = {
     "brians_brain": "Brian’s Brain",
     "forest_fire": "Forest Fire",
 }
-MAX_SIDE = 100
+MAX_SIDE = 500
+MAX_SPEED = 50.0
+LEGACY_MAX_SPEED = 1000.0
+MAX_DISPLAY_FPS = 30
+BATCH_SECONDS = 0.04
 EMPTY_STATES = {"game_of_life": "DEAD", "brians_brain": "OFF", "forest_fire": "EMPTY"}
 
 
@@ -87,6 +93,7 @@ class Experiment:
         self.directory = Path(directory)
         self.source = source
         self.speed = 2.0
+        self.display_fps = 10
         self.running = False
         self.cursor = 0
         self.next_due = 0.0
@@ -113,18 +120,34 @@ class Experiment:
 
     @property
     def displayed(self):
-        return self.history.get_binary_state(self.cursor)
+        key = (self.history, self.cursor)
+        if getattr(self, '_view_key', None) != key:
+            self._view_key = key
+            self._view_state = (self.simulator.current_binary_state if self.cursor == self.latest
+                                else self.history.get_binary_state(self.cursor))
+        return self._view_state
 
     @property
     def counts(self):
-        counts = Counter(self.displayed.iter_ids())
-        return {state: counts[index] for index, state in enumerate(self.definition.states)}
+        state = self.displayed
+        if getattr(self, '_counts_state', None) is not state:
+            values = np.frombuffer(state.data, dtype=f'<u{state.cell_width}')
+            codes, amounts = np.unique(values, return_counts=True)
+            counts = dict(zip(codes.tolist(), amounts.tolist()))
+            self._counts_value = {name: counts.get(index, 0) for index, name in enumerate(self.definition.states)}
+            self._counts_state = state
+        return dict(self._counts_value)
 
     @property
     def is_empty(self):
         state = self.simulator.current_binary_state if self.cursor == self.latest else self.displayed
+        if getattr(self, '_empty_state', None) is state:
+            return self._empty_value
         empty_id = self.definition.states.index(EMPTY_STATES[self.slug])
-        return all(code == empty_id for code in state.iter_ids())
+        values = np.frombuffer(state.data, dtype=f'<u{state.cell_width}')
+        self._empty_value = not np.any(values != empty_id)
+        self._empty_state = state
+        return self._empty_value
 
     @property
     def can_forward(self):
@@ -145,9 +168,15 @@ class Experiment:
         self.next_due = (time.monotonic() if now is None else now) + 1 / self.speed
 
     def set_speed(self, speed, now=None):
-        if not 0.5 <= speed <= 6:
-            raise ValueError("Viteza trebuie să fie între 0,5 și 6 pași/s.")
+        if type(speed) not in (int, float) or not 0.5 <= speed <= MAX_SPEED:
+            raise ValueError(f"Viteza trebuie să fie între 0,5 și {MAX_SPEED:g} pași/s.")
         self.speed = float(speed)
+        self.next_due = (time.monotonic() if now is None else now) + 1 / self.speed
+
+    def set_display_fps(self, fps, now=None):
+        if type(fps) is not int or not 1 <= fps <= MAX_DISPLAY_FPS:
+            raise ValueError(f"Afișarea trebuie să fie între 1 și {MAX_DISPLAY_FPS} cadre/s.")
+        self.display_fps = fps
         self.next_due = (time.monotonic() if now is None else now) + 1 / self.speed
 
     def _advance(self):
@@ -176,9 +205,24 @@ class Experiment:
         now = time.monotonic() if now is None else now
         if not self.running or now < self.next_due:
             return False
-        changed = self._advance()
-        # Nu recupera în buclă tick-urile întârziate: cel mult un pas pe rerulare.
-        self.next_due = now + 1 / self.speed
+        due = 1 + int(max(0, now - self.next_due) * self.speed + 1e-9)
+        limit = max(1, math.ceil(self.speed / self.display_fps))
+        deadline = time.monotonic() + BATCH_SECONDS
+        changed = False
+        completed = 0
+        self._batching = True
+        try:
+            for _ in range(min(due, limit)):
+                changed = self._advance() or changed
+                completed += 1
+                if not self.running or time.monotonic() >= deadline:
+                    break
+        finally:
+            self._batching = False
+        self.next_due += completed / self.speed
+        # Nu acumula o datorie nelimitată dacă serverul sau discul întârzie.
+        if due > limit or completed < min(due, limit):
+            self.next_due = now + 1 / self.speed
         return changed
 
     def replace(self, grid, source):
@@ -219,12 +263,15 @@ class ProjectExperiment(Experiment):
             cursor = run.get("saved_cursor", 0)
             speed = run.get("speed", 2.0)
             if (run.get("id") != self.metadata.active_run or type(cursor) is not int or cursor < 0 or
-                    type(speed) not in (int, float) or not .5 <= speed <= 6):
+                    type(speed) not in (int, float) or not .5 <= speed <= LEGACY_MAX_SPEED):
                 raise ValueError("Metadatele rulării sunt invalide.")
             self.definition = history.automaton
             self.initial = history.get_binary_state(0)
             self.cursor = min(cursor, self.latest)
-            self.speed = float(speed)
+            self.speed = min(float(speed), MAX_SPEED)
+            self.display_fps = run.get('display_fps', 10)
+            if type(self.display_fps) is not int or not 1 <= self.display_fps <= MAX_DISPLAY_FPS:
+                raise ValueError("Frecvență de afișare invalidă.")
             self.source = run.get("source_description", self.metadata.source_description)
             self.running = False
             self.next_due = 0.0
@@ -235,20 +282,24 @@ class ProjectExperiment(Experiment):
             history.close()
             raise
 
-    def _save(self):
+    def _save(self, progress_only=False):
         from .project_manager import timestamp
         # Recitește pentru a nu suprascrie ciorna, preferințele sau numele noi.
-        current = self.manager.get_project(self.project_id)
+        current = self.metadata if progress_only else self.manager.get_project(self.project_id)
         current.active_run = self.metadata.active_run
         current.height, current.width = self.initial.height, self.initial.width
         current.speed = self.speed
+        current.display_fps = self.display_fps
         current.saved_cursor = self.cursor
         current.latest = self.latest
         current.source_description = self.source
         current.status = "running" if self.running else "paused"
         current.last_accessed_at = timestamp()
         self.manager.save_run_file(self.history.directory, current)
-        self.manager.save(current)
+        if not progress_only:
+            self.manager.save(current)
+        else:
+            current.updated_at = current.last_accessed_at
         self.metadata = current
 
     def pause(self):
@@ -263,6 +314,16 @@ class ProjectExperiment(Experiment):
         super().set_speed(speed, now)
         self._save()
 
+    def set_display_fps(self, fps, now=None):
+        super().set_display_fps(fps, now)
+        self._save()
+
+    def tick(self, now=None):
+        changed = super().tick(now)
+        if changed and self.running:
+            self._save(progress_only=True)
+        return changed
+
     def seek(self, generation):
         super().seek(generation)
         self._save()
@@ -276,7 +337,8 @@ class ProjectExperiment(Experiment):
             restored = type(self)(self.manager, self.project_id)
             self.__dict__.update(restored.__dict__)
             raise
-        self._save()
+        if not getattr(self, '_batching', False):
+            self._save()
         return changed
 
     def replace(self, grid, source):

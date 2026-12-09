@@ -44,6 +44,7 @@ class ProjectMetadata:
     height: int
     width: int
     speed: float = 2.0
+    display_fps: int = 10
     saved_cursor: int = 0
     latest: int = 0
     source_description: str = "Exemplu inclus"
@@ -75,7 +76,7 @@ class ProjectManager:
         return path
 
     def get_project(self, project_id):
-        from .controller import AUTOMATA, MAX_SIDE
+        from .controller import AUTOMATA, MAX_SIDE, MAX_SPEED, LEGACY_MAX_SPEED, MAX_DISPLAY_FPS
         data = _read_json(self.project_path(project_id) / "project.json")
         try:
             metadata = ProjectMetadata(**data)
@@ -85,7 +86,8 @@ class ProjectManager:
             if (metadata.id != project_id or metadata.schema_version != 1 or
                     metadata.automaton_slug not in AUTOMATA or
                     any(type(x) is not int or not 1 <= x <= MAX_SIDE for x in (metadata.height, metadata.width)) or
-                    type(metadata.speed) not in (int, float) or not .5 <= metadata.speed <= 6 or
+                    type(metadata.speed) not in (int, float) or not .5 <= metadata.speed <= LEGACY_MAX_SPEED or
+                    type(metadata.display_fps) is not int or not 1 <= metadata.display_fps <= MAX_DISPLAY_FPS or
                     type(metadata.saved_cursor) is not int or metadata.saved_cursor < 0 or
                     type(metadata.latest) is not int or metadata.latest < 0 or
                     metadata.status not in ("paused", "running") or
@@ -103,6 +105,8 @@ class ProjectManager:
                     raise ValueError(f"Preferință invalidă: {key}.")
             if "original" in settings and type(settings["original"]) is not bool:
                 raise ValueError("Preferința dimensiunii originale este invalidă.")
+            # Proiectele salvate înaintea reducerii limitei rămân accesibile.
+            metadata.speed = min(metadata.speed, MAX_SPEED)
             return metadata
         except (TypeError, ValueError) as error:
             raise ValueError(f"Proiectul {project_id} are metadate invalide: {error}") from error
@@ -124,11 +128,11 @@ class ProjectManager:
         return sorted(projects, key=lambda item: item.last_accessed_at, reverse=True)
 
     def create_project(self, name, automaton_slug, initial_grid, source_description="Exemplu inclus", speed=2.0):
-        from .controller import checked_state, definition_for
+        from .controller import checked_state, definition_for, MAX_SPEED
         name = valid_name(name)
         definition = definition_for(automaton_slug)
         state = checked_state(definition, initial_grid)
-        if type(speed) not in (int, float) or not .5 <= speed <= 6:
+        if type(speed) not in (int, float) or not .5 <= speed <= MAX_SPEED:
             raise ValueError("Viteză invalidă.")
         project_id, run_id = uuid4().hex, uuid4().hex
         stage = self.root / f".creating_{project_id}"
@@ -154,6 +158,7 @@ class ProjectManager:
             "id": metadata.active_run, "created_at": created_at,
             "source_description": metadata.source_description, "saved_cursor": metadata.saved_cursor,
             "latest": metadata.latest, "speed": metadata.speed,
+            "display_fps": metadata.display_fps,
         })
 
     def rename_project(self, project_id, name):

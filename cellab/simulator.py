@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from typing import TYPE_CHECKING
+
+import numpy as np
 
 from .binary import BinaryCodec, BinaryState, Grid, InvalidWorldState
 from .models import AutomatonDefinition, NeighborCondition
@@ -39,43 +40,79 @@ class _BinaryEngine:
              None if rule.neighbors is None else ids[rule.neighbors.state], rule.neighbors)
             for rule in automaton.rules
         )
+        self.groups = {}
+        maximum = (2 * self.radius + 1) ** 2 - 1
+        for rule in self.rules:
+            source, target, neighbor, condition = rule
+            group = self.groups.setdefault(source, [])
+            if group and group[-1][2] is None:
+                continue  # O regulă necondiționată face restul grupului inaccesibil.
+            allowed = None
+            if condition is not None and maximum <= 65536:
+                allowed = np.fromiter((_matches_count(condition, n) for n in range(maximum + 1)), dtype=bool)
+            group.append((target, neighbor, condition, allowed))
+        self.neighbor_ids = tuple(dict.fromkeys(
+            neighbor for group in self.groups.values() for _, neighbor, condition, _ in group
+            if condition is not None
+        ))
+        self._shape = None
+
+    def _prepare(self, current):
+        shape = (current.height, current.width)
+        if self._shape == shape:
+            return
+        self._shape = shape
+        self._output = np.empty(shape, dtype=f'<u{current.cell_width}')
+        self._available = np.empty(shape, dtype=bool)
+        self._mask = np.empty(shape, dtype=bool)
+        self._counts = {state: np.empty(shape, dtype=np.int64) for state in self.neighbor_ids}
+        r = self.radius
+        self._integral = np.zeros((shape[0] + 2 * r + 1, shape[1] + 2 * r + 1), dtype=np.int64)
 
     def advance(self, current: BinaryState) -> BinaryState:
-        height, width = current.height, current.width
-        output = bytearray(len(current.data))
-        read_cell = current.data.__getitem__ if current.cell_width == 1 else current.cell_id
-        for row in range(height):
-            for column in range(width):
-                counts: Counter[int] = Counter()
-                for dr in range(-self.radius, self.radius + 1):
-                    for dc in range(-self.radius, self.radius + 1):
-                        if dr == 0 and dc == 0:
-                            continue
-                        nr, nc = row + dr, column + dc
-                        if self.wrap:
-                            neighbor = read_cell((nr % height) * width + nc % width)
-                        elif 0 <= nr < height and 0 <= nc < width:
-                            neighbor = read_cell(nr * width + nc)
-                        else:
-                            neighbor = self.outside
-                        counts[neighbor] += 1
-
-                index = row * width + column
-                cell = read_cell(index)
-                result = cell if self.default is None else self.default
-                for source, target, neighbor, condition in self.rules:
-                    if source != cell:
-                        continue
-                    if condition is not None and not _matches_count(condition, counts[neighbor]):
-                        continue
-                    result = target
-                    break
-                offset = index * current.cell_width
-                if current.cell_width == 1:
-                    output[offset] = result
-                else:
-                    output[offset:offset + current.cell_width] = result.to_bytes(current.cell_width, "little")
-        return BinaryState(height, width, bytes(output), current.cell_width)
+        self._prepare(current)
+        grid = np.frombuffer(current.data, dtype=f'<u{current.cell_width}').reshape(self._shape)
+        for state, counts in self._counts.items():
+            np.equal(grid, state, out=self._mask)
+            if self.wrap:
+                padded = np.pad(self._mask, self.radius, mode='wrap')
+            else:
+                padded = np.pad(self._mask, self.radius, constant_values=state == self.outside)
+            # Sume de dreptunghiuri; nu parcurgem fiecare vecin al fiecărei celule.
+            integral = self._integral
+            np.cumsum(padded, axis=0, dtype=np.int64, out=integral[1:, 1:])
+            np.cumsum(integral[1:, 1:], axis=1, out=integral[1:, 1:])
+            k = 2 * self.radius + 1
+            np.subtract(integral[k:, k:], integral[:-k, k:], out=counts)
+            counts -= integral[k:, :-k]
+            counts += integral[:-k, :-k]
+            counts -= self._mask
+        output = self._output
+        if self.default is None:
+            np.copyto(output, grid)
+        else:
+            output.fill(self.default)
+        for source, rules in self.groups.items():
+            np.equal(grid, source, out=self._available)
+            for target, neighbor, condition, allowed in rules:
+                np.copyto(self._mask, self._available)
+                if condition is not None:
+                    counts = self._counts[neighbor]
+                    if allowed is not None:
+                        self._mask &= allowed[counts]
+                    elif condition.count is not None:
+                        self._mask &= counts == condition.count
+                    elif condition.count_in is not None:
+                        self._mask &= np.isin(counts, condition.count_in)
+                    else:
+                        if condition.min is not None:
+                            self._mask &= counts >= condition.min
+                        if condition.max is not None:
+                            self._mask &= counts <= condition.max
+                np.copyto(output, target, where=self._mask)
+                self._available[self._mask] = False
+        # Snapshot imutabil, independent de bufferul refolosit la pasul următor.
+        return BinaryState(current.height, current.width, output.tobytes(), current.cell_width)
 
 
 def step_binary(current_state: BinaryState, automaton: AutomatonDefinition) -> BinaryState:
