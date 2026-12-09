@@ -2,7 +2,7 @@
 
 PREFERENCE_KEYS = {
     "ml_source", "ml_definition", "ml_initial", "ml_train_runs", "ml_train_steps",
-    "ml_train_size", "ml_train_epochs", "ml_train_seed", "ml_train_device",
+    "ml_train_size", "ml_train_epochs", "ml_train_fixed_seed", "ml_train_seed", "ml_train_device",
     "ml_checkpoint", "ml_steps", "ml_count_state", "ml_target",
 }
 
@@ -23,7 +23,7 @@ def return_to_simulator():
     # Keep their values separately so drafts and controls survive navigation.
     st.session_state.ml_preferences = {
         key: value for key, value in st.session_state.items()
-        if key in PREFERENCE_KEYS or key.startswith("ml_frame_")
+        if key in PREFERENCE_KEYS or key.startswith(("ml_frame_", "ml_test_"))
     }
     st.session_state.active_screen = "simulator"
     st.session_state.skip_tick = True
@@ -39,5 +39,5 @@ def render_experiment_page(experiment):
               key="back_to_simulator", on_click=return_to_simulator)
     st.title("Experiment NN")
     st.caption(f"{experiment.metadata.name} · {experiment.definition.name} · "
-               f"Pornire din generația {experiment.cursor}")
+               f"Generația afișată în simulator: {experiment.cursor}")
     render_ml_panel(experiment, standalone=True)

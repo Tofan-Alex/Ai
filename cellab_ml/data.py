@@ -53,11 +53,34 @@ def load_split(directory, split, manifest):
     return arrays
 
 
+def count_classes(targets, classes):
+    counts = np.zeros(classes, dtype=np.int64)
+    batch_size = max(1, 1_000_000 // (targets.shape[1] * targets.shape[2]))
+    for start in range(0, len(targets), batch_size):
+        codes = targets[start:start + batch_size].ravel().astype(np.int64, copy=False)
+        counts += np.bincount(codes, minlength=classes)
+    return counts
+
+
+class TransitionDataset:
+    def __init__(self, x, y):
+        self.x, self.y = x, y
+
+    def __len__(self):
+        return len(self.x)
+
+    def __getitem__(self, index):
+        return self.x[index], self.y[index]
+
+
 def torch_loader(arrays, batch_size, shuffle=False, seed=42):
     import torch
-    from torch.utils.data import DataLoader, TensorDataset
+    from torch.utils.data import DataLoader
 
-    dataset = TensorDataset(torch.from_numpy(arrays["x"].astype(np.int64)),
-                            torch.from_numpy(arrays["y"].astype(np.int64)))
+    def collate(samples):
+        x, y = zip(*samples)
+        return torch.from_numpy(np.stack(x, dtype=np.int64)), torch.from_numpy(np.stack(y, dtype=np.int64))
+
+    dataset = TransitionDataset(arrays["x"], arrays["y"])
     return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle, num_workers=0,
-                      generator=torch.Generator().manual_seed(seed))
+                      collate_fn=collate, generator=torch.Generator().manual_seed(seed))

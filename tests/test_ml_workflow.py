@@ -122,11 +122,24 @@ class QueryTests(unittest.TestCase):
         model = SimpleNamespace(definition=self.definition)
         with patch("cellab_ml.model.predict_state", side_effect=lambda model, state: state):
             comparison = compare_trajectory(model, self.initial, 2)
-        self.assertEqual(comparison.predicted, [self.initial] * 3)
-        self.assertEqual(comparison.exact[-1], self.initial)
-        self.assertNotEqual(comparison.exact[1], self.initial)
+        self.addCleanup(comparison.close)
+        self.assertEqual(list(comparison.predicted.iter_binary_states()), [self.initial] * 3)
+        self.assertEqual(comparison.exact.get_binary_state(2), self.initial)
+        self.assertNotEqual(comparison.exact.get_binary_state(1), self.initial)
         self.assertEqual(comparison.rows[1]["cell_accuracy"], 1)
         self.assertLess(comparison.rows[1]["one_step_accuracy"], 1)
+
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "Instalează PyTorch.")
+    def test_comparison_cleans_temporary_files_after_a_write_error(self):
+        model = SimpleNamespace(definition=self.definition)
+        with tempfile.TemporaryDirectory() as parent:
+            storage = tempfile.TemporaryDirectory(dir=parent)
+            with (patch("cellab_ml.queries.TemporaryDirectory", return_value=storage),
+                  patch("cellab_ml.model.predict_state", side_effect=lambda model, state: state),
+                  patch("cellab_ml.queries.SimulationHistory.flush", side_effect=OSError("Eroare de scriere"))):
+                with self.assertRaisesRegex(OSError, "Eroare de scriere"):
+                    compare_trajectory(model, self.initial, 40)
+            self.assertFalse(Path(storage.name).exists())
 
 
 @unittest.skipUnless(importlib.util.find_spec("torch") and importlib.util.find_spec("matplotlib"),
@@ -157,6 +170,33 @@ class WorkflowTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Moore"):
                 train_automaton(custom_definition(radius=2), root / "invalid")
             self.assertFalse((root / "invalid").exists())
+            with self.assertRaisesRegex(ValueError, "256 000 000"):
+                train_automaton(definition, root / "too_large", runs=20_000, steps=1_000, size=500, epochs=2_000)
+            self.assertFalse((root / "too_large").exists())
+
+    def test_automatic_seed_changes_matrices_and_can_be_replayed(self):
+        from cellab_ml.workflow import train_automaton
+
+        with tempfile.TemporaryDirectory() as temporary, redirect_stdout(StringIO()):
+            definition = custom_definition()
+            options = {"runs": 6, "steps": 2, "size": 4, "epochs": 1, "device": "cpu"}
+            with patch("cellab_ml.workflow.randbits", side_effect=[42, 10042]) as random_seed:
+                first = train_automaton(definition, temporary, **options)
+                second = train_automaton(definition, temporary, **options)
+                replay = train_automaton(definition, temporary, seed=second["seed"], **options)
+            self.assertEqual(random_seed.call_count, 2)
+            self.assertEqual((first["seed"], second["seed"], replay["seed"]), (42, 10042, 10042))
+
+            def initial_matrices(result):
+                dataset = result["dataset"]
+                manifest, _ = load_manifest(dataset)
+                self.assertEqual(manifest["config"]["seed"], result["seed"])
+                return {split: load_split(dataset, split, manifest)["initial"] for split in manifest["splits"]}
+
+            first_matrices, second_matrices, replay_matrices = map(initial_matrices, (first, second, replay))
+            for split in first_matrices:
+                self.assertFalse(np.array_equal(first_matrices[split], second_matrices[split]))
+                np.testing.assert_array_equal(second_matrices[split], replay_matrices[split])
 
     def test_mps_trains_and_evaluates_on_apple_gpu(self):
         import torch

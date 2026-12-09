@@ -55,6 +55,37 @@ class MLPanelTests(unittest.TestCase):
         self.assertIn("GPU Metal", self.app.error[0].value)
         self.assertFalse((self.root / "datasets").exists())
 
+    @unittest.skipUnless(importlib.util.find_spec("torch") and importlib.util.find_spec("matplotlib"),
+                         "Instalează dependențele ML pentru antrenarea din UI.")
+    def test_training_accepts_100_by_100_and_displays_oversized_combinations(self):
+        from cellab_ml.data import load_manifest
+        from cellab_ui.controller import example_grid
+
+        slug = "brians_brain"
+        self.lab.create_and_select("Test Brian’s Brain", slug, example_grid(slug))
+        self.app.run()
+        self.app.checkbox(key="ml_enabled").check().run()
+        self.app.number_input(key="ml_train_size").set_value(100)
+        self.app.number_input(key="ml_train_epochs").set_value(1)
+        self.app.selectbox(key="ml_train_device").set_value("cpu")
+        self.app.checkbox(key="ml_train_fixed_seed").check().run()
+        self.app.button(key="ml_train_submit").click().run(timeout=90)
+        self.assertFalse(self.app.exception)
+        self.assertFalse(self.app.error)
+        trained = self.app.session_state["ml_training_result"]
+        manifest, _ = load_manifest(trained["dataset"])
+        self.assertEqual(manifest["config"], {"runs": 60, "steps": 15, "size": 100, "seed": 42})
+        config_path = Path(trained["checkpoint"]).with_name("config.json")
+        self.assertLess(json.loads(config_path.read_text(encoding="utf-8"))["batch_size"], 32)
+        self.assertGreater(trained["evaluation"]["test_pairs"], 0)
+
+        self.app.number_input(key="ml_train_runs").set_value(20_000)
+        self.app.number_input(key="ml_train_steps").set_value(1_000)
+        self.app.number_input(key="ml_train_size").set_value(500)
+        self.app.number_input(key="ml_train_epochs").set_value(2_000).run()
+        self.assertTrue(self.app.button(key="ml_train_submit").proto.disabled)
+        self.assertIn("256 000 000", self.app.warning[0].value)
+
     @unittest.skipUnless(importlib.util.find_spec("torch"), "Instalează PyTorch pentru comparația NN.")
     def test_comparison_preserves_project_and_rejects_incompatible_model(self):
         import torch
@@ -89,6 +120,72 @@ class MLPanelTests(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("torch") and importlib.util.find_spec("matplotlib"),
                          "Instalează dependențele ML pentru antrenarea din UI.")
+    def test_trained_model_can_be_tested_on_simulator_generated_matrix_for_4000_steps(self):
+        from cellab import BinaryCodec, Simulator
+        from cellab_ml.common import to_array
+        from cellab_ui.controller import example_grid, random_grid
+
+        slug = "brians_brain"
+        project = self.lab.create_and_select("Test Brian’s Brain", slug, example_grid(slug))
+        original = project.displayed
+        self.app.run()
+        self.app.checkbox(key="ml_enabled").check().run()
+        self.app.number_input(key="ml_train_runs").set_value(6)
+        self.app.number_input(key="ml_train_steps").set_value(3)
+        self.app.number_input(key="ml_train_size").set_value(6)
+        self.app.number_input(key="ml_train_epochs").set_value(1)
+        self.app.selectbox(key="ml_train_device").set_value("cpu")
+        self.app.button(key="ml_train_submit").click().run(timeout=45)
+        trained = self.app.session_state["ml_training_result"]
+        self.assertEqual(self.app.selectbox(key="ml_checkpoint").value, Path(trained["checkpoint"]))
+
+        self.app.radio(key="ml_test_source").set_value("Matrice aleatoare").run()
+        self.app.number_input(key="ml_test_rows").set_value(100)
+        self.app.number_input(key="ml_test_columns").set_value(100)
+        self.app.number_input(key="ml_test_seed").set_value(27)
+        self.app.slider(key=f"ml_test_density_{slug}").set_value(30)
+        self.app.button(key="ml_generate_test").click().run()
+        self.assertFalse(self.app.error)
+        self.app.number_input(key="ml_steps").set_value(4000)
+        self.app.button(key="ml_compare").click().run(timeout=45)
+        self.assertFalse(self.app.exception)
+        self.assertFalse(self.app.error)
+        _, result = self.app.session_state["ml_result"]
+        self.addCleanup(result.close)
+        expected = BinaryCodec(project.definition).encode(random_grid(slug, 100, 100, 27, .30))
+        for history in (result.exact, result.predicted):
+            self.assertEqual(history.persisted_count, 4001)
+            self.assertEqual(history.buffered_count, 0)
+            self.assertTrue(any(history.directory.glob("chunk_*.bin")))
+            self.assertEqual(history.get_binary_state(0), expected)
+        final_exact = result.exact.get_binary_state(4000)
+        final_prediction = result.predicted.get_binary_state(4000)
+        self.assertEqual(final_exact, Simulator(project.definition, expected).run_binary(4000))
+        self.assertEqual(result.rows[-1]["step"], 4000)
+        expected_accuracy = (to_array(final_exact) == to_array(final_prediction)).mean()
+        accuracy = next(metric for metric in self.app.metric if metric.label == "Acuratețe NN la pasul afișat")
+        self.assertEqual(accuracy.value, f"{expected_accuracy:.2%}")
+        self.assertEqual(self.app.slider(key="ml_frame_4000").value, 4000)
+        self.app.number_input(key="ml_frame_number_4000").set_value(125).run()
+        self.assertFalse(self.app.exception)
+        self.assertEqual(self.app.slider(key="ml_frame_4000").value, 125)
+        self.app.slider(key="ml_frame_4000").set_value(3999).run()
+        self.assertFalse(self.app.exception)
+        self.assertEqual(self.app.number_input(key="ml_frame_number_4000").value, 3999)
+        self.app.number_input(key="ml_test_seed").set_value(28).run()
+        self.assertFalse(any(metric.label == "Acuratețe NN la pasul afișat" for metric in self.app.metric))
+        self.app.button(key="ml_generate_test").click().run()
+        self.assertNotEqual(self.app.session_state["ml_generated_test"][2], expected)
+        self.app.number_input(key="ml_steps").set_value(5)
+        self.app.button(key="ml_compare").click().run()
+        self.assertFalse(self.app.error)
+        self.assertFalse(result.exact.directory.exists())
+        self.addCleanup(self.app.session_state["ml_result"][1].close)
+        self.assertEqual(project.displayed, original)
+        self.assertEqual(project.latest, 0)
+
+    @unittest.skipUnless(importlib.util.find_spec("torch") and importlib.util.find_spec("matplotlib"),
+                         "Instalează dependențele ML pentru antrenarea din UI.")
     def test_custom_automaton_can_be_trained_compared_and_queried_from_ui(self):
         from cellab import AutomatonDefinition, Boundary, Neighborhood, Rule
         from cellab_ml.data import load_manifest
@@ -107,6 +204,8 @@ class MLPanelTests(unittest.TestCase):
         self.app.number_input(key="ml_train_size").set_value(4)
         self.app.number_input(key="ml_train_epochs").set_value(1)
         self.app.selectbox(key="ml_train_device").set_value("cpu")
+        self.assertFalse(self.app.checkbox(key="ml_train_fixed_seed").value)
+        self.assertTrue(self.app.number_input(key="ml_train_seed").proto.disabled)
         original = self.lab.active.displayed
         history_length = len(self.lab.active.history)
         submit = next(button for button in self.app.button if button.label == "Generează, antrenează și evaluează")
@@ -115,14 +214,17 @@ class MLPanelTests(unittest.TestCase):
         self.assertFalse(self.app.error)
         trained = self.app.session_state["ml_training_result"]
         self.assertTrue(Path(trained["checkpoint"]).is_file())
-        _, loaded = load_manifest(trained["dataset"])
+        manifest, loaded = load_manifest(trained["dataset"])
         self.assertEqual(loaded, definition)
+        self.assertEqual(manifest["config"]["seed"], trained["seed"])
+        self.assertIn(f"Seed folosit {trained['seed']}", self.app.success[0].value)
         self.assertEqual(self.app.selectbox(key="ml_checkpoint").value, Path(trained["checkpoint"]))
         test_accuracy = next(metric for metric in self.app.metric if metric.label == "Acuratețe pe test")
         self.assertEqual(test_accuracy.value, f"{trained['evaluation']['one_step']['cnn']['cell_accuracy']:.2%}")
         self.app.button(key="ml_compare").click().run()
         self.assertFalse(self.app.exception)
         self.assertFalse(self.app.error)
+        self.addCleanup(self.app.session_state["ml_result"][1].close)
         self.app.slider(key="ml_frame_5").set_value(0).run()
         step_accuracy = next(metric for metric in self.app.metric if metric.label == "Acuratețe NN la pasul afișat")
         self.assertEqual(step_accuracy.value, "100.00%")

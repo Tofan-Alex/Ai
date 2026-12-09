@@ -92,7 +92,7 @@ def evaluate(dataset, checkpoint, output=None, batch_size=64, rollout_steps=(1, 
     with torch.inference_mode():
         for step in range(1, horizons[-1] + 1):
             expected = np.stack([to_array(simulator.step_binary()) for simulator in simulators])
-            predicted = model(predicted).argmax(1)
+            predicted = torch.cat([model(batch).argmax(1) for batch in predicted.split(batch_size)])
             if step in horizons:
                 prediction = predicted.cpu().numpy()
                 rollout["cnn"][step].update(expected, prediction)

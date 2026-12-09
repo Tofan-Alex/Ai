@@ -214,36 +214,48 @@ Selectează proiectul și apasă **Experiment NN** în ecranul simulatorului.
 Se deschide pagina experimentului, iar simularea intră în pauză la generația
 afișată. Butonul **Înapoi la simulator** revine la aceeași matrice și același
 istoric; opțiunile și ciornele experimentului se păstrează la navigare.
-În pagina experimentului alege automatul proiectului sau **Automat nou (JSON)**. Pentru acesta din
-urmă, introdu definiția și matricea inițială cu numele stărilor. Introducerea
-în limbaj natural nu este încă implementată.
+În pagina experimentului alege automatul proiectului sau **Automat nou (JSON)**.
+Definiția stabilește regulile folosite atât în antrenare, cât și în comparație.
 
 În **Generează date și antrenează un model**, alege:
 
 - numărul simulărilor inițiale distincte;
 - numărul maxim de pași pentru fiecare simulare;
 - latura matricelor de antrenare;
-- epocile, seed-ul și dispozitivul.
+- epocile, dispozitivul și, opțional, un seed fix pentru reproducere.
 
 Apasă **Generează, antrenează și evaluează**. Progresul arată generarea,
 antrenarea și evaluarea independentă. Fiecare execuție primește directoare noi
 în `datasets/` și `ml_runs/`, iar modelul rezultat este selectat automat.
 Numărul efectiv al tranzițiilor este afișat după generare: `simulări × pași`
 este o limită superioară, fiindcă simulările care intră într-un ciclu se opresc.
-Interfața limitează volumul la 8 milioane de celule cumulate în tranzițiile
-cerute, matrici de antrenare de cel mult `64×64`, 2.000 de simulări, 100 de pași
-per simulare și 200 de epoci. Antrenarea rulează local la apăsarea butonului;
+Interfața acceptă matrici de antrenare de până la `500×500`, 20.000 de simulări,
+1.000 de pași per simulare și 2.000 de epoci. Combinația de simulări, pași și
+latură este limitată la 256 de milioane de celule cumulate în tranzițiile
+cerute (`simulări × pași × latură²`). Matricile mari folosesc loturi mai mici
+la antrenare și evaluare. Antrenarea rulează local la apăsarea butonului;
 așteaptă finalizarea înainte de comparație. Modelul salvat poate fi selectat
 în sesiunile următoare fără repetarea antrenării.
 
+În **Testează modelul pe o matrice**, alege **Matrice aleatoare** pentru un automat
+inclus și setează numărul de linii și de coloane, densitatea și, pentru Forest Fire,
+procentul de foc inițial. Apasă **Generează matricea de test**. Câmpul de seed poate
+fi lăsat gol pentru a obține un seed nou la fiecare generare. Generatorul este
+același ca în simulator. Pentru un automat personalizat poți introduce matricea
+de test în JSON cu numele stărilor. Matricile de aici sunt folosite la comparație.
+
 Alege un `best.pt` compatibil, numărul de pași N, apoi apasă **Compară predicția NN**.
+Interfața acceptă până la 10.000 de pași pentru matrici de cel mult `128×128`.
+Istoricul exact și istoricul NN sunt scrise pe disc în loturi binare de 32 de
+generații. La navigare se citește cadrul cerut din fiecare istoric.
 După selectarea modelului, pagina afișează **Acuratețe pe test**, procentul
 matricelor integral corecte și macro-F1 din raportul salvat, chiar înainte de
 comparație. Raportul trebuie să corespundă exact modelului selectat și datasetului
 său; scorurile unui raport vechi nu sunt afișate ca rezultate ale modelului curent.
 În lipsa raportului, pagina explică faptul că acuratețea pe test nu este disponibilă.
-Sliderul **Pas afișat în comparație** navighează de la 0 la N prin rezultatul
-exact, predicția și harta celulelor greșite. Tabelul și graficul compară la
+Sliderul **Pas afișat în comparație** navighează de la 0 la N. Pentru un pas
+anume scrie numărul în **Mergi la pasul**. Rezultatul exact, predicția și harta
+celulelor greșite apar alăturat. Tabelul, graficul și exportul CSV compară la
 fiecare pas evoluția NN autonomă cu simulatorul. **Acuratețe NN la pasul afișat**
 arată procentul celulelor corecte din cadrul selectat și se actualizează la
 deplasarea sliderului. La pasul 0, matricea este comună, înainte de orice predicție.
@@ -259,11 +271,10 @@ Dacă nu există un ciclu detectat, un eveniment absent este raportat ca
 necunoscut după orizontul calculat, nu ca imposibil pentru tot viitorul.
 Concluziile NN sunt despre evoluția prezisă, nu garanții pentru automatul real.
 
-Comparația pornește din generația afișată în proiect sau din matricea automatului
-nou și nu scrie în istoricul proiectului. Limita interactivă este `128×128`,
-maximum 1.000 de pași și 8 milioane de celule în cadrele păstrate. Matricele
-pasului afișat și raportul JSON de test pot fi descărcate. Interfața de simulare
-funcționează și fără dependențele ML.
+Comparația are propriul director temporar, separat de istoricul proiectului.
+Cadrele rămân disponibile în sesiunea curentă. Poți descărca matricele pasului
+afișat, rezultatele tuturor pașilor în CSV și raportul JSON de test. Interfața
+de simulare funcționează și fără dependențele ML.
 
 ## 7. Verificare și predare
 

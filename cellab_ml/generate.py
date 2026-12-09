@@ -9,6 +9,7 @@ import numpy as np
 
 from cellab import Simulator, automaton_to_dict, load_automaton
 from .common import AUTOMATA, SPLITS, configure_console, definition_for, file_hash, fingerprint, fresh_directory, to_array, to_state, write_json
+from .data import count_classes
 
 
 def initial_world(slug, size, rng, classes=None):
@@ -101,7 +102,7 @@ def generate_dataset(output, slug="game_of_life", runs=1000, steps=30, size=32, 
                             generations=np.asarray(generations, dtype=np.int64), initial=np.stack(initials),
                             initial_run_ids=ids, seeds=np.asarray(seeds, dtype=np.int64),
                             probabilities=np.asarray(probabilities))
-        counts = np.bincount(y.ravel(), minlength=len(definition.states))
+        counts = count_classes(y, classes)
         manifest["splits"][split] = {
             "runs": len(ids), "samples": len(x), "run_ids": ids.tolist(),
             "target_counts": dict(zip(definition.states, counts.tolist())),

@@ -22,12 +22,21 @@ Poți alege numărul simulărilor inițiale, pașii per simulare, dimensiunea ma
 și epocile. În lista **Dispozitiv de antrenare**, **Automat** folosește un GPU
 compatibil când este disponibil și CPU în celelalte cazuri. Pe Mac cu Apple
 Silicon poți selecta direct **GPU Apple Silicon (MPS)**.
-Comparația păstrează fiecare generație, cu navigare pas cu pas,
-erori pe celule și răspunsuri pentru starea după N pași, stabilizare, apariția
-unei configurații, numărul celulelor X și cicluri. Rezultatele CNN sunt predicții;
-simulatorul oferă referința exactă. Introducerea în limbaj natural rămâne pentru
-etapa următoare. Generatorul acceptă definițiile suportate de motor; CNN-ul
-acceptă momentan vecinătate Moore de rază 1.
+Fiecare antrenare generează matricile inițiale cu un seed ales automat. Seed-ul
+folosit se afișează în rezultat. Bifează **Folosește un seed fix** pentru a
+reproduce datasetul cu aceleași setări.
+
+În **Testează modelul pe o matrice**, selectează **Matrice aleatoare**, alege
+dimensiunile, densitatea și un seed opțional și apasă **Generează matricea de test**.
+Pentru automatele incluse, generatorul este același ca în simulator. Poți folosi
+și matricea afișată în proiect sau o matrice JSON compatibilă cu automatul ales.
+Selectează modelul salvat, scrie `4000` la **Pași preziși de rețea** și apasă
+**Compară predicția NN**. Poți calcula până la 10.000 de pași pentru matrici de
+cel mult `128×128`. Ambele istorice sunt stocate pe disc în loturi binare
+temporare și sunt disponibile în sesiunea curentă.
+Poți merge direct la orice pas calculat și vedea matricele, celulele greșite și
+acuratețea. Graficul și exportul CSV acoperă toți pașii. CNN-ul acceptă în
+prezent vecinătate Moore de rază 1.
 
 ## Interfață Streamlit
 

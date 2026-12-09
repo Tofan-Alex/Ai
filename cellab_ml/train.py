@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from .common import DEVICE_CHOICES, configure_console, file_hash, fresh_directory, write_json
-from .data import load_manifest, load_split, torch_loader
+from .data import count_classes, load_manifest, load_split, torch_loader
 from .metrics import Metrics
 
 
@@ -59,7 +59,7 @@ def train(dataset, output, epochs=20, batch_size=64, learning_rate=.001, hidden=
     validation = load_split(dataset, "validation", manifest)
     train_loader = torch_loader(training, batch_size, True, seed)
     validation_loader = torch_loader(validation, batch_size)
-    counts = np.bincount(training["y"].ravel(), minlength=len(definition.states))
+    counts = count_classes(training["y"], len(definition.states))
     weights = None
     if class_weights == "balanced":
         values = np.sqrt(counts.max() / np.maximum(counts, 1)).clip(1, 10)
